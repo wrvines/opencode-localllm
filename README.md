@@ -2,6 +2,8 @@
 
 A native, searchable `/localllm` menu for local and LAN inference servers. Add connections, discover and enable models, refresh changing inventories, and switch the current session without editing OpenCode settings during normal model management.
 
+Inspired by and adapted from [pi-localllm-provider](https://github.com/freeyoung/pi-localllm-provider) by **Eric Qian ([freeyoung](https://github.com/freeyoung)) and contributors**, whose wizard interaction and backend-detection work provided the foundation for this plugin. See [Credits and attribution](#credits-and-attribution) for the adaptation details and MIT license notice.
+
 Built and tested against **OpenCode V2 2.2.5** and `@opencode/plugin` **2.2.5**. V1's `opencode-ai` / `@opencode-ai/plugin` packages do not provide these APIs. Check `opencode --version` before installing. The V2 CLI package is `@opencode/cli`.
 
 ## Install the built package
@@ -111,6 +113,14 @@ Unknown native values remain `unknown` in the registry and browser. OpenCode's `
 Discovery has an eight-second total deadline, bounded individual HTTP probes, and a 4 MiB limit per metadata response. Authentication errors are actionable. Redirects are rejected to avoid forwarding credentials to another origin.
 
 There are no model-load/unload controls, service startup, GPU orchestration, failover, or extra daemons. Selecting an unloaded model only changes OpenCode's selection. A later user prompt can cause Ollama, Studio, LM Studio, or a router to autoload weights according to **that server's own policy**.
+
+## Credits and attribution
+
+- **[Eric Qian (`freeyoung`)](https://github.com/freeyoung) and the [pi-localllm-provider contributors](https://github.com/freeyoung/pi-localllm-provider/graphs/contributors)** — the original Pi extension supplied the server-setup wizard, endpoint-menu interaction patterns, URL-normalization approach, and native-first backend-detection strategy adapted here. Its `index.ts`, `detect.ts`, tests, and README were the reference for this work. The inspected source revision is [`9d988aeb1d335e89e902ebdd0a3c3257cfd13c8b`](https://github.com/freeyoung/pi-localllm-provider/tree/9d988aeb1d335e89e902ebdd0a3c3257cfd13c8b). That project is MIT licensed; its **Copyright (c) 2026 Eric Qian** notice and full license text are preserved in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), which is included in the distributed plugin.
+- **[OpenCode, Anomaly, and contributors](https://github.com/anomalyco/opencode)** — provide the native plugin SDK, TUI, provider registry, persistence, and session APIs used for the OpenCode integration. The implementation follows the official [TUI plugin](https://opencode.ai/v2/docs/build/plugins/cli/) and [server plugin](https://opencode.ai/v2/docs/build/plugins/server/) documentation.
+- **The inference-backend maintainers and contributors** — [llama.cpp](https://github.com/ggml-org/llama.cpp), [Unsloth Studio](https://github.com/unslothai/unsloth), [Ollama](https://github.com/ollama/ollama), [LM Studio](https://lmstudio.ai/), [vLLM](https://github.com/vllm-project/vllm), and [SGLang](https://github.com/sgl-project/sglang) provide the inference APIs and metadata that make discovery possible. Backend compatibility draws on their APIs and documentation; source checks are recorded in [API_RESEARCH.md](docs/API_RESEARCH.md).
+
+The Pi interaction and detection patterns were adapted to OpenCode's own provider registration, persistence, and session-model APIs. The original authors retain credit for their work. This project's license is [MIT](LICENSE), alongside the retained upstream notice above.
 
 ## Verify
 

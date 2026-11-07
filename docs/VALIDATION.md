@@ -1,0 +1,13 @@
+# Validation record
+
+Validated on 2026-11-06 against the published OpenCode V2 **2.2.5** Linux x64 executable and matching plugin/client/schema packages. Tests use isolated temporary XDG data directories and mocked HTTP inference services; they do not modify an existing OpenCode installation.
+
+- `npm run check`: formatting, strict TypeScript, **31 automated tests**, and compiled package build passed.
+- `npm run test:installed`: a production npm tarball was installed with dev dependencies omitted and loaded by a real OpenCode server. Native provider registration, real agent inference through two endpoints with the same model ID, environment credentials, native switching, inventory replacement, offline isolation, actionable RPC errors, unchanged earlier history, unchanged unrelated session, settings preservation, and persistence across restart passed.
+- The installed-package test also opened two project locations in the same server and made simultaneous preference changes. Both changes survived in the shared registry.
+- `scripts/tui-smoke.py`: the production package loaded automatically from `.opencode/plugins/`; native slash completion, all seven menu actions, searchable keyboard navigation, the complete add wizard, model enablement, saved-server visibility, home-screen activation, existing-session activation, and current-model indication passed. No inference or lifecycle requests occurred while browsing or switching. The test-only fixture uses a read-only session-row count to confirm that the second activation does not create another session; plugin code uses only the public session APIs.
+- Source review checked the implementation against both engineering concerns and the original requirements. Regression coverage includes custom API prefixes, native router vision metadata, caller cancellation during optional probes, malformed catalog preservation, plain RPC error messages, conservative Ollama context limits, provider reload retries, and shared-storage write coordination.
+
+Mocked endpoint tests explicitly exercise **8890**, **8899**, and optional **8888**, duplicate model IDs, arbitrary friendly labels, model replacement without endpoint recreation, and changing endpoint inventories independent of GPU allocation. Live HTTP integration uses dynamically allocated loopback ports to avoid collisions.
+
+Live LAN hardware was unavailable in this environment. Unsloth Studio, llama.cpp router, Ollama, LM Studio, vLLM, and SGLang versions in the user's environment require the acceptance steps in [LIVE_TESTING.md](LIVE_TESTING.md). Compatibility beyond OpenCode V2 2.2.5 and concurrent writes from independent OpenCode server processes is not established.

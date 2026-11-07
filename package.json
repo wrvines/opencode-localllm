@@ -1,0 +1,50 @@
+{
+  "name": "opencode-localllm",
+  "version": "0.1.0",
+  "description": "Native OpenCode V2 local and LAN model manager",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wrvines/opencode-localllm.git"
+  },
+  "homepage": "https://github.com/wrvines/opencode-localllm#readme",
+  "exports": {
+    ".": "./dist/index.js",
+    "./tui": "./dist/tui.js",
+    "./rpc": "./dist/rpc.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "docs"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "check": "npm run lint && npm run typecheck && npm test && npm run build",
+    "lint": "prettier --check src tests scripts/*.mjs package.json tsconfig*.json",
+    "test:installed": "npm run build && node scripts/installed-smoke.mjs",
+    "test:tui": "npm run build && python scripts/tui-smoke.py"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.2.5",
+    "@opencode/schema": "2.2.5",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@opencode/cli": "2.2.5",
+    "@opencode/client": "2.2.5",
+    "@types/node": "^24.0.0",
+    "prettier": "^3.9.10",
+    "solid-js": "^1.9.18",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.3"
+  }
+}

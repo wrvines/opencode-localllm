@@ -1,0 +1,230 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { LocalLLMService } from "../src/service.js";
+import { providers } from "../src/providers.js";
+import { providerID, type Registry } from "../src/types.js";
+
+export function fixture() {
+  let saved: Registry | undefined;
+  let reloads = 0;
+  let failSave = false;
+  const catalogs = new Map<string, string[] | null>([
+    ["8890", ["coder"]],
+    ["8899", ["coder"]],
+    ["8888", ["studio"]],
+  ]);
+  const requests: string[] = [];
+  const fetcher: typeof fetch = async (url) => {
+    const u = new URL(String(url)),
+      models = catalogs.get(u.port);
+    requests.push(u.toString());
+    if (!models) throw new Error("offline");
+    if (u.pathname === "/v1/models")
+      return Response.json({ data: models.map((id) => ({ id })) });
+    if (u.pathname === "/props")
+      return Response.json({
+        model_path: "coder.gguf",
+        default_generation_settings: { n_ctx: 32768 },
+        chat_template_caps: { supports_tool_calls: true },
+      });
+    return Response.json({}, { status: 404 });
+  };
+  const storage = {
+    get: async () => structuredClone(saved),
+    set: async (_key: string, value: Registry) => {
+      if (failSave) throw new Error("disk full");
+      saved = structuredClone(value);
+    },
+  };
+  const reload = async () => {
+    reloads++;
+  };
+  const service = new LocalLLMService(
+    storage,
+    reload,
+    { fetch: fetcher },
+    { LAN_KEY: "private-secret" },
+  );
+  return {
+    service,
+    catalogs,
+    requests,
+    storage,
+    reload,
+    get saved() {
+      return saved;
+    },
+    get reloads() {
+      return reloads;
+    },
+    set failSave(v: boolean) {
+      failSave = v;
+    },
+  };
+}
+test("M1/M2: add 8890, register, add 8899, refresh changed inventory without recreating endpoint", async () => {
+  const f = fixture();
+  await f.service.initialize();
+  let registry = await f.service.add({ name: "Primary", address: "lan:8890" }, [
+    "coder",
+  ]);
+  const first = registry.servers[0]!;
+  assert.equal(providers(registry)[0]?.models[0]?.id, "coder");
+  await f.service.preference(
+    { serverID: first.id, modelID: "coder" },
+    { favorite: true, override: { contextWindow: 16384, tools: true } },
+  );
+  registry = await f.service.add({ name: "Independent", address: "lan:8899" }, [
+    "coder",
+  ]);
+  const second = registry.servers[1]!;
+  assert.notEqual(providerID(first), providerID(second));
+  assert.equal(
+    f.service.selectable({ serverID: first.id, modelID: "coder" }).id,
+    first.id,
+  );
+  assert.equal(
+    f.service.selectable({ serverID: second.id, modelID: "coder" }).id,
+    second.id,
+  );
+  f.catalogs.set("8890", ["new-coder"]);
+  registry = await f.service.refresh(first.id);
+  assert.equal(registry.servers[0]?.id, first.id);
+  assert.equal(registry.servers[0]?.baseURL, first.baseURL);
+  assert.deepEqual(registry.servers[0]?.favorites, ["coder"]);
+  assert.deepEqual(registry.servers[0]?.overrides.coder, {
+    contextWindow: 16384,
+    tools: true,
+  });
+  assert.equal(registry.servers[0]?.models[0]?.id, "new-coder");
+  assert.equal(providers(registry)[0]?.models.length, 0); // New IDs require explicit opt-in.
+  assert.equal(providers(registry)[1]?.models[0]?.id, "coder");
+  registry = await f.service.enable(first.id, ["new-coder"]);
+  assert.equal(providers(registry)[0]?.models[0]?.id, "new-coder");
+  assert.equal(JSON.stringify(registry).includes("gpu"), false);
+  assert.equal(f.reloads, 5);
+});
+test("8888 optional Studio hint, offline server preservation, restart persistence and serialized writes", async () => {
+  const f = fixture();
+  await f.service.initialize();
+  await Promise.all([
+    f.service.add({ name: "Primary", address: "lan:8890" }, ["coder"]),
+    f.service.add(
+      { name: "Studio", address: "lan:8888", backendHint: "unsloth" },
+      ["studio"],
+    ),
+  ]);
+  f.catalogs.set("8888", null);
+  const registry = await f.service.refresh();
+  assert.equal(registry.servers.length, 2);
+  assert.equal(registry.servers[0]?.runtime.state, "online");
+  assert.equal(registry.servers[1]?.runtime.state, "offline");
+  assert.equal(registry.servers[1]?.models[0]?.id, "studio");
+  assert.equal(registry.servers[1]?.backend, "unsloth");
+  const restarted = new LocalLLMService(f.storage, f.reload);
+  await restarted.initialize();
+  assert.deepEqual(restarted.snapshot(), registry);
+});
+test("plugin instances sharing native storage cannot overwrite each other's endpoints", async () => {
+  const f = fixture();
+  await f.service.initialize();
+  const second = new LocalLLMService(f.storage, f.reload, {
+    fetch: async (url) =>
+      String(url).endsWith("/v1/models")
+        ? Response.json({ data: [{ id: "other" }] })
+        : Response.json({}, { status: 404 }),
+  });
+  await second.initialize();
+  await Promise.all([
+    f.service.add({ name: "Primary", address: "lan:8890" }, ["coder"]),
+    second.add({ name: "Independent", address: "lan:8899" }, ["other"]),
+  ]);
+  const latest = await f.service.read();
+  assert.deepEqual(
+    latest.servers.map((s) => s.name),
+    ["Primary", "Independent"],
+  );
+  assert.deepEqual(await second.read(), latest);
+});
+test("auth refs stay references; failed persistence does not mutate state", async () => {
+  const f = fixture();
+  await f.service.initialize();
+  await assert.rejects(
+    f.service.probe({
+      name: "Private",
+      address: "lan:8890",
+      apiKeyEnv: "MISSING",
+    }),
+    /Set MISSING/,
+  );
+  const registry = await f.service.add(
+    { name: "Private", address: "lan:8890", apiKeyEnv: "LAN_KEY" },
+    ["coder"],
+  );
+  assert.equal(JSON.stringify(registry).includes("private-secret"), false);
+  assert.equal(
+    JSON.stringify(providers(registry)).includes("private-secret"),
+    false,
+  );
+  f.failSave = true;
+  await assert.rejects(f.service.remove(registry.servers[0]!.id), /disk full/);
+  assert.deepEqual(f.service.snapshot(), registry);
+});
+test("corrupt or future registries are rejected without overwriting", async () => {
+  let writes = 0;
+  const service = new LocalLLMService(
+    {
+      get: async () => ({ version: 2 }),
+      set: async () => {
+        writes++;
+      },
+    },
+    async () => {},
+  );
+  await assert.rejects(service.initialize());
+  assert.equal(writes, 0);
+});
+test("failed registry reload reports saved state and retries registration without duplicate add", async () => {
+  const f = fixture();
+  let attempts = 0;
+  const service = new LocalLLMService(
+    f.storage,
+    async () => {
+      if (++attempts === 1) throw new Error("reload unavailable");
+    },
+    {
+      fetch: async (url) =>
+        String(url).endsWith("/v1/models")
+          ? Response.json({ data: [{ id: "coder" }] })
+          : Response.json({}, { status: 404 }),
+    },
+  );
+  await service.initialize();
+  await assert.rejects(
+    service.add({ name: "Primary", address: "lan:8890" }, ["coder"]),
+    /Changes were saved/,
+  );
+  assert.equal(service.snapshot().servers.length, 1);
+  await service.retryRegistration();
+  assert.equal(attempts, 2);
+  assert.equal(f.saved?.servers.length, 1);
+});
+test("rename and backend changes preserve identity even offline; overrides stay separate from observations", async () => {
+  const f = fixture();
+  await f.service.initialize();
+  const registry = await f.service.add(
+    { name: "Primary", address: "lan:8890" },
+    ["coder"],
+  );
+  const id = registry.servers[0]!.id;
+  f.catalogs.set("8890", null);
+  await f.service.edit(id, {
+    name: "Two GPUs today",
+    address: "lan:8890",
+    backendHint: "unsloth",
+  });
+  const next = await f.service.refresh(id);
+  assert.equal(next.servers[0]?.id, id);
+  assert.equal(next.servers[0]?.runtime.state, "offline");
+  assert.equal(providers(next)[0]?.info.id, providerID(registry.servers[0]!));
+});

@@ -12,6 +12,7 @@ export declare const LocalLLM: {
                     name: z.ZodString;
                     baseURL: z.ZodString;
                     apiKeyEnv: z.ZodOptional<z.ZodString>;
+                    hasApiKey: z.ZodOptional<z.ZodBoolean>;
                     backend: z.ZodEnum<{
                         llamacpp: "llamacpp";
                         unsloth: "unsloth";
@@ -80,6 +81,8 @@ export declare const LocalLLM: {
                     openai: "openai";
                 }>>;
                 address: z.ZodString;
+                apiKey: z.ZodOptional<z.ZodString>;
+                clearApiKey: z.ZodOptional<z.ZodBoolean>;
             }, z.core.$strip>;
             readonly output: z.ZodObject<{
                 backend: z.ZodEnum<{
@@ -121,6 +124,8 @@ export declare const LocalLLM: {
                         openai: "openai";
                     }>>;
                     address: z.ZodString;
+                    apiKey: z.ZodOptional<z.ZodString>;
+                    clearApiKey: z.ZodOptional<z.ZodBoolean>;
                 }, z.core.$strip>;
                 enabled: z.ZodArray<z.ZodString>;
             }, z.core.$strip>;
@@ -132,6 +137,7 @@ export declare const LocalLLM: {
                     name: z.ZodString;
                     baseURL: z.ZodString;
                     apiKeyEnv: z.ZodOptional<z.ZodString>;
+                    hasApiKey: z.ZodOptional<z.ZodBoolean>;
                     backend: z.ZodEnum<{
                         llamacpp: "llamacpp";
                         unsloth: "unsloth";
@@ -198,6 +204,7 @@ export declare const LocalLLM: {
                     name: z.ZodString;
                     baseURL: z.ZodString;
                     apiKeyEnv: z.ZodOptional<z.ZodString>;
+                    hasApiKey: z.ZodOptional<z.ZodBoolean>;
                     backend: z.ZodEnum<{
                         llamacpp: "llamacpp";
                         unsloth: "unsloth";
@@ -268,6 +275,8 @@ export declare const LocalLLM: {
                         openai: "openai";
                     }>>;
                     address: z.ZodString;
+                    apiKey: z.ZodOptional<z.ZodString>;
+                    clearApiKey: z.ZodOptional<z.ZodBoolean>;
                 }, z.core.$strip>;
             }, z.core.$strip>;
             readonly output: z.ZodObject<{
@@ -278,6 +287,7 @@ export declare const LocalLLM: {
                     name: z.ZodString;
                     baseURL: z.ZodString;
                     apiKeyEnv: z.ZodOptional<z.ZodString>;
+                    hasApiKey: z.ZodOptional<z.ZodBoolean>;
                     backend: z.ZodEnum<{
                         llamacpp: "llamacpp";
                         unsloth: "unsloth";
@@ -344,6 +354,7 @@ export declare const LocalLLM: {
                     name: z.ZodString;
                     baseURL: z.ZodString;
                     apiKeyEnv: z.ZodOptional<z.ZodString>;
+                    hasApiKey: z.ZodOptional<z.ZodBoolean>;
                     backend: z.ZodEnum<{
                         llamacpp: "llamacpp";
                         unsloth: "unsloth";
@@ -408,6 +419,7 @@ export declare const LocalLLM: {
                     name: z.ZodString;
                     baseURL: z.ZodString;
                     apiKeyEnv: z.ZodOptional<z.ZodString>;
+                    hasApiKey: z.ZodOptional<z.ZodBoolean>;
                     backend: z.ZodEnum<{
                         llamacpp: "llamacpp";
                         unsloth: "unsloth";
@@ -475,6 +487,7 @@ export declare const LocalLLM: {
                     name: z.ZodString;
                     baseURL: z.ZodString;
                     apiKeyEnv: z.ZodOptional<z.ZodString>;
+                    hasApiKey: z.ZodOptional<z.ZodBoolean>;
                     backend: z.ZodEnum<{
                         llamacpp: "llamacpp";
                         unsloth: "unsloth";
@@ -551,6 +564,7 @@ export declare const LocalLLM: {
                     name: z.ZodString;
                     baseURL: z.ZodString;
                     apiKeyEnv: z.ZodOptional<z.ZodString>;
+                    hasApiKey: z.ZodOptional<z.ZodBoolean>;
                     backend: z.ZodEnum<{
                         llamacpp: "llamacpp";
                         unsloth: "unsloth";

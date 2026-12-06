@@ -45,6 +45,7 @@ declare function createAPI(ctx: Plugin.Context): {
                 error: string | null;
             };
             apiKeyEnv?: string | undefined;
+            hasApiKey?: boolean | undefined;
             backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
         }[];
     }>>[0]) => Promise<{
@@ -82,6 +83,7 @@ declare function createAPI(ctx: Plugin.Context): {
                 error: string | null;
             };
             apiKeyEnv?: string | undefined;
+            hasApiKey?: boolean | undefined;
             backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
         }[];
     }>;
@@ -90,6 +92,8 @@ declare function createAPI(ctx: Plugin.Context): {
         address: string;
         apiKeyEnv?: string | undefined;
         backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
+        apiKey?: string | undefined;
+        clearApiKey?: boolean | undefined;
     }, options?: import("@opencode/client").RpcCallOptions | undefined) => Promise<{
         backend: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai";
         models: {
@@ -121,6 +125,8 @@ declare function createAPI(ctx: Plugin.Context): {
             address: string;
             apiKeyEnv?: string | undefined;
             backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
+            apiKey?: string | undefined;
+            clearApiKey?: boolean | undefined;
         };
         enabled: string[];
     }, options?: import("@opencode/client").RpcCallOptions | undefined) => Promise<{
@@ -158,6 +164,7 @@ declare function createAPI(ctx: Plugin.Context): {
                 error: string | null;
             };
             apiKeyEnv?: string | undefined;
+            hasApiKey?: boolean | undefined;
             backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
         }[];
     }>>[0]) => Promise<{
@@ -195,6 +202,7 @@ declare function createAPI(ctx: Plugin.Context): {
                 error: string | null;
             };
             apiKeyEnv?: string | undefined;
+            hasApiKey?: boolean | undefined;
             backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
         }[];
     }>;
@@ -235,6 +243,7 @@ declare function createAPI(ctx: Plugin.Context): {
                 error: string | null;
             };
             apiKeyEnv?: string | undefined;
+            hasApiKey?: boolean | undefined;
             backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
         }[];
     }>>[0]) => Promise<{
@@ -272,6 +281,7 @@ declare function createAPI(ctx: Plugin.Context): {
                 error: string | null;
             };
             apiKeyEnv?: string | undefined;
+            hasApiKey?: boolean | undefined;
             backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
         }[];
     }>;
@@ -282,6 +292,8 @@ declare function createAPI(ctx: Plugin.Context): {
             address: string;
             apiKeyEnv?: string | undefined;
             backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
+            apiKey?: string | undefined;
+            clearApiKey?: boolean | undefined;
         };
     }, options?: import("@opencode/client").RpcCallOptions | undefined) => Promise<{
         version: 1;
@@ -318,6 +330,7 @@ declare function createAPI(ctx: Plugin.Context): {
                 error: string | null;
             };
             apiKeyEnv?: string | undefined;
+            hasApiKey?: boolean | undefined;
             backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
         }[];
     }>>[0]) => Promise<{
@@ -355,6 +368,7 @@ declare function createAPI(ctx: Plugin.Context): {
                 error: string | null;
             };
             apiKeyEnv?: string | undefined;
+            hasApiKey?: boolean | undefined;
             backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
         }[];
     }>;
@@ -395,6 +409,7 @@ declare function createAPI(ctx: Plugin.Context): {
                 error: string | null;
             };
             apiKeyEnv?: string | undefined;
+            hasApiKey?: boolean | undefined;
             backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
         }[];
     }>>[0]) => Promise<{
@@ -432,6 +447,7 @@ declare function createAPI(ctx: Plugin.Context): {
                 error: string | null;
             };
             apiKeyEnv?: string | undefined;
+            hasApiKey?: boolean | undefined;
             backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
         }[];
     }>;
@@ -470,6 +486,7 @@ declare function createAPI(ctx: Plugin.Context): {
                 error: string | null;
             };
             apiKeyEnv?: string | undefined;
+            hasApiKey?: boolean | undefined;
             backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
         }[];
     }>>[0]) => Promise<{
@@ -507,6 +524,7 @@ declare function createAPI(ctx: Plugin.Context): {
                 error: string | null;
             };
             apiKeyEnv?: string | undefined;
+            hasApiKey?: boolean | undefined;
             backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
         }[];
     }>;
@@ -548,6 +566,7 @@ declare function createAPI(ctx: Plugin.Context): {
                 error: string | null;
             };
             apiKeyEnv?: string | undefined;
+            hasApiKey?: boolean | undefined;
             backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
         }[];
     }>>[0]) => Promise<{
@@ -585,6 +604,7 @@ declare function createAPI(ctx: Plugin.Context): {
                 error: string | null;
             };
             apiKeyEnv?: string | undefined;
+            hasApiKey?: boolean | undefined;
             backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
         }[];
     }>;
@@ -635,6 +655,7 @@ declare function createAPI(ctx: Plugin.Context): {
                 error: string | null;
             };
             apiKeyEnv?: string | undefined;
+            hasApiKey?: boolean | undefined;
             backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
         }[];
     }>>[0]) => Promise<{
@@ -672,6 +693,7 @@ declare function createAPI(ctx: Plugin.Context): {
                 error: string | null;
             };
             apiKeyEnv?: string | undefined;
+            hasApiKey?: boolean | undefined;
             backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
         }[];
     }>;

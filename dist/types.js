@@ -30,8 +30,9 @@ export const Server = z.object({
     baseURL: z.string().url(),
     apiKeyEnv: z
         .string()
-        .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "API key environment variable must be a shell variable name (letters, digits, and underscores, e.g. LOCAL_LLM_API_KEY), or leave blank for no auth. Do not paste a raw API key.")
+        .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "Environment variable name must use letters, digits, and underscores (e.g. $LOCAL_LLM_API_KEY).")
         .optional(),
+    hasApiKey: z.boolean().optional(),
     backend: Backend,
     backendHint: Backend.optional(),
     models: z.array(Model),
@@ -54,7 +55,11 @@ export const ServerInput = Server.pick({
     name: true,
     apiKeyEnv: true,
     backendHint: true,
-}).extend({ address: z.string().min(1) });
+}).extend({
+    address: z.string().min(1),
+    apiKey: z.string().min(1).optional(),
+    clearApiKey: z.boolean().optional(),
+});
 export const Discovery = z.object({ backend: Backend, models: z.array(Model) });
 export const ModelRef = z.object({
     serverID: z.string().uuid(),

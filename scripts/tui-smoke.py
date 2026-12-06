@@ -109,7 +109,7 @@ with (work / "terminal.raw").open("w") as log:
         enter("Native Primary")
         expect("Inference address")
         enter(f"127.0.0.1:{backend.server_port}")
-        expect("API key environment variable")
+        expect("API key (optional)")
         enter()
         expect("Enable models")
         enter("native-test-coder")

@@ -249,21 +249,34 @@ export class LocalLLMMenu {
       placeholder: "192.168.1.50:8890",
     });
     if (address === undefined) return;
-    const rawKeyEnv = await dialog.prompt({
-      title: "API key environment variable (optional)",
-      description:
-        "Leave blank for unauthenticated endpoints. Enter a variable NAME (e.g. LOCAL_LLM_API_KEY), never a secret. It must be set in the OpenCode server's environment.",
-      value: existing?.apiKeyEnv ?? "",
-      placeholder: "LOCAL_LLM_API_KEY",
+    const hasSavedKey = Boolean(existing?.hasApiKey && !existing.apiKeyEnv);
+    const rawAuth = await dialog.prompt({
+      title: hasSavedKey
+        ? "API key (saved — leave blank to keep)"
+        : "API key (optional)",
+      description: hasSavedKey
+        ? "Leave blank to keep the saved key, paste a new key or $VAR_NAME to replace it, or enter 'none' to remove auth."
+        : "Leave blank for no auth. Paste an API key directly, or enter $VAR_NAME to read from an environment variable.",
+      value: existing?.apiKeyEnv ? `$${existing.apiKeyEnv}` : "",
+      placeholder: hasSavedKey
+        ? "(saved)"
+        : "Paste API key or $LOCAL_LLM_API_KEY",
     });
-    if (rawKeyEnv === undefined) return;
-    const apiKeyEnv = rawKeyEnv
-      .trim()
-      .replace(/^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/, "$1");
+    if (rawAuth === undefined) return;
+    const trimmedAuth = rawAuth.trim();
+    const envMatch = trimmedAuth.match(
+      /^(?:\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?|env:([A-Za-z_][A-Za-z0-9_]*))$/,
+    );
+    const apiKeyEnv = envMatch?.[1] ?? envMatch?.[2];
+    const clearApiKey = hasSavedKey && trimmedAuth.toLowerCase() === "none";
+    const apiKey =
+      !trimmedAuth || apiKeyEnv || clearApiKey ? undefined : trimmedAuth;
     return {
       name: name.trim(),
       address: address.trim(),
       ...(apiKeyEnv ? { apiKeyEnv } : {}),
+      ...(apiKey ? { apiKey } : {}),
+      ...(clearApiKey ? { clearApiKey: true } : {}),
       ...(existing?.backendHint ? { backendHint: existing.backendHint } : {}),
     };
   }

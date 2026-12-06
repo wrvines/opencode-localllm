@@ -2,10 +2,11 @@ import { type DiscoverOptions } from "./adapters.js";
 import { Registry, ServerInput, type Discovery, type ModelRef, type Override, type Server } from "./types.js";
 export interface Storage {
     get(key: string): Promise<unknown>;
-    set(key: string, value: Registry): Promise<void>;
+    set(key: string, value: Registry | Record<string, string>): Promise<void>;
     remove?(key: string): Promise<void>;
 }
 export declare const REGISTRY_KEY = "registry";
+export declare const SECRETS_KEY = "secrets";
 export declare class LocalLLMService {
     private readonly storage;
     private readonly reload;
@@ -18,6 +19,9 @@ export declare class LocalLLMService {
     snapshot(): Registry;
     private serial;
     read(): Promise<Registry>;
+    private loadSecrets;
+    private setSecret;
+    private serverKey;
     authorization(id: string): Promise<string | undefined>;
     private commit;
     retryRegistration(): Promise<void>;

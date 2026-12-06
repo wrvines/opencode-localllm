@@ -12,12 +12,15 @@ import { LocalLLMService } from "../src/service.js";
 import { providerID, type Registry } from "../src/types.js";
 
 function harness() {
-  let stored: Registry | undefined;
+  const store = new Map<string, unknown>();
   const service = new LocalLLMService(
     {
-      get: async () => stored,
-      set: async (_, value) => {
-        stored = value;
+      get: async (k) => structuredClone(store.get(k)),
+      set: async (k, value) => {
+        store.set(k, structuredClone(value));
+      },
+      remove: async (k) => {
+        store.delete(k);
       },
     },
     async () => {},
@@ -27,6 +30,7 @@ function harness() {
           ? Response.json({ data: [{ id: "coder" }] })
           : Response.json({}, { status: 404 }),
     },
+    { LAN_KEY: "env-secret" },
   );
   const api: API = {
     list: async () => service.snapshot(),
@@ -216,11 +220,42 @@ test("cancelled wizard never persists and failed operations return to the menu",
   await h.menu.open();
   assert.equal(h.alerts.length, 1);
   assert.equal(h.service.snapshot().servers.length, 0);
-  h.choices.push("Add server", undefined);
-  h.prompts.push("bad-key", "lan:8890", "sk-not-an-env-var");
+});
+test("wizard supports both direct API keys and $VAR_NAME env references", async () => {
+  const h = harness();
+  await h.service.initialize();
+  h.choices.push(
+    "Add server",
+    "[ ] coder",
+    "Save selection",
+    "Add server",
+    "[ ] coder",
+    "Save selection",
+    undefined,
+  );
+  h.prompts.push(
+    "Direct Key Server",
+    "lan:8890",
+    "sk-pasted-key-123",
+    "Env Key Server",
+    "lan:8899",
+    "$LAN_KEY",
+  );
   await h.menu.open();
-  assert.match(h.alerts.at(-1) ?? "", /shell variable name/);
-  assert.equal(h.service.snapshot().servers.length, 0);
+  const servers = h.service.snapshot().servers;
+  assert.equal(servers[0]?.hasApiKey, true);
+  assert.equal(servers[0]?.apiKeyEnv, undefined);
+  assert.equal(JSON.stringify(servers).includes("sk-pasted-key-123"), false);
+  assert.equal(
+    await h.service.authorization(providerID(servers[0]!)),
+    "Bearer sk-pasted-key-123",
+  );
+  assert.equal(servers[1]?.apiKeyEnv, "LAN_KEY");
+  assert.equal(servers[1]?.hasApiKey, undefined);
+  assert.equal(
+    await h.service.authorization(providerID(servers[1]!)),
+    "Bearer env-secret",
+  );
 });
 test("browser shows unknown metadata and warns only for an affected current model", async () => {
   const h = harness();
@@ -248,7 +283,7 @@ test("browser shows unknown metadata and warns only for an affected current mode
 });
 test("remembered swapped model IDs do not inflate enabled count and survive Disable all", async () => {
   let served = ["old-coder"];
-  let stored: Registry | undefined;
+  let stored: unknown;
   const service = new LocalLLMService(
     {
       get: async () => stored,
@@ -313,7 +348,7 @@ test("edit preserves current backendHint first; browse loops sub-actions and aut
 });
 test("single-server refresh toast ignores unrelated offline servers", async () => {
   const onlinePorts = new Set(["8890"]);
-  let stored: Registry | undefined;
+  let stored: unknown;
   const service = new LocalLLMService(
     {
       get: async () => stored,

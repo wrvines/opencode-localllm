@@ -318,3 +318,73 @@ test("slow refresh does not block concurrent reads/preferences, and clear + auth
   const wiped = await slowService.clear();
   assert.equal(wiped.servers.length, 0);
 });
+test("direct API key is stored separately from registry, injected on requests/refresh, preserved on rename, and cleared on remove", async () => {
+  const store = new Map<string, unknown>();
+  const authSeen: (string | null)[] = [];
+  const service = new LocalLLMService(
+    {
+      get: async (k) => structuredClone(store.get(k)),
+      set: async (k, v) => {
+        store.set(k, structuredClone(v));
+      },
+      remove: async (k) => {
+        store.delete(k);
+      },
+    },
+    async () => {},
+    {
+      fetch: async (url, init) => {
+        const headers = new Headers(init?.headers);
+        authSeen.push(headers.get("authorization"));
+        return String(url).endsWith("/v1/models")
+          ? Response.json({ data: [{ id: "coder" }] })
+          : Response.json({}, { status: 404 });
+      },
+    },
+  );
+  await service.initialize();
+  const added = await service.add(
+    { name: "Direct", address: "lan:8890", apiKey: "sk-direct-secret-123" },
+    ["coder"],
+  );
+  const server = added.servers[0]!;
+  assert.equal(server.hasApiKey, true);
+  assert.equal(JSON.stringify(added).includes("sk-direct-secret-123"), false);
+  assert.equal(
+    JSON.stringify(providers(added)).includes("sk-direct-secret-123"),
+    false,
+  );
+  assert.equal(
+    await service.authorization(providerID(server)),
+    "Bearer sk-direct-secret-123",
+  );
+  assert.ok(authSeen.includes("Bearer sk-direct-secret-123"));
+  // Renaming preserves saved direct key without re-entering it.
+  const renamed = await service.edit(server.id, {
+    name: "Direct Renamed",
+    address: "lan:8890",
+  });
+  assert.equal(renamed.servers[0]?.hasApiKey, true);
+  assert.equal(
+    await service.authorization(providerID(server)),
+    "Bearer sk-direct-secret-123",
+  );
+  // Explicit clearApiKey removes auth and deletes stored secret.
+  const clearedAuth = await service.edit(server.id, {
+    name: "Direct Open",
+    address: "lan:8890",
+    clearApiKey: true,
+  });
+  assert.equal(clearedAuth.servers[0]?.hasApiKey, undefined);
+  assert.equal(await service.authorization(providerID(server)), undefined);
+  assert.equal(store.has("secrets"), false);
+  // Adding a key back and removing the server cleans up its secret.
+  await service.edit(server.id, {
+    name: "Direct Again",
+    address: "lan:8890",
+    apiKey: "sk-second-secret",
+  });
+  assert.equal(store.has("secrets"), true);
+  await service.remove(server.id);
+  assert.equal(store.has("secrets"), false);
+});

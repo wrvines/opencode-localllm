@@ -95,14 +95,17 @@ When the model served by 8890 changes, choose **Refresh model lists → Choose a
 
 ## Authentication and persistence
 
-Leave the key-variable prompt blank for unauthenticated servers. For authenticated servers, set a variable in the **OpenCode server process environment**, then enter only its name:
+Leave the API-key prompt blank for unauthenticated servers. For authenticated servers, you have two options:
+
+1. **Direct API key entry:** Paste the API key directly into the prompt. It is stored privately in OpenCode's server-side plugin storage under a separate `secrets` key, never written to `opencode.json`, and never returned in RPC responses or provider definitions.
+2. **Environment variable reference:** Set a variable in the **OpenCode server process environment**, then enter `$LAN_LLM_API_KEY` (or `env:LAN_LLM_API_KEY`) in the prompt:
 
 ```bash
 export LAN_LLM_API_KEY='your-key'
 opencode --standalone .
 ```
 
-Enter `LAN_LLM_API_KEY`, not its value. For a background or remote OpenCode server, configure its environment and restart that server after changing variables. The plugin resolves the value during discovery and in the native session request hook. It does not put secrets in ordinary settings, model definitions, or RPC responses. Direct secret entry and OS-keychain management are outside this version.
+For a background or remote OpenCode server, configure its environment and restart that server after changing variables. The plugin resolves credentials during discovery and in the native session request hook.
 
 The versioned registry uses OpenCode's native plugin storage under the `registry` key. It separates endpoint identity, observed backend, model inventory, enabled IDs, favorites, overrides, and last observed runtime state. It never edits `opencode.json`. Offline refreshes retain the saved connection and last successful inventory; one failure does not remove other servers. Corrupt or newer registry versions fail visibly rather than being overwritten.
 

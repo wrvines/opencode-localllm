@@ -43,6 +43,7 @@ export declare const Server: z.ZodObject<{
     name: z.ZodString;
     baseURL: z.ZodString;
     apiKeyEnv: z.ZodOptional<z.ZodString>;
+    hasApiKey: z.ZodOptional<z.ZodBoolean>;
     backend: z.ZodEnum<{
         llamacpp: "llamacpp";
         unsloth: "unsloth";
@@ -101,6 +102,7 @@ export declare const Registry: z.ZodObject<{
         name: z.ZodString;
         baseURL: z.ZodString;
         apiKeyEnv: z.ZodOptional<z.ZodString>;
+        hasApiKey: z.ZodOptional<z.ZodBoolean>;
         backend: z.ZodEnum<{
             llamacpp: "llamacpp";
             unsloth: "unsloth";
@@ -165,6 +167,8 @@ export declare const ServerInput: z.ZodObject<{
         openai: "openai";
     }>>;
     address: z.ZodString;
+    apiKey: z.ZodOptional<z.ZodString>;
+    clearApiKey: z.ZodOptional<z.ZodBoolean>;
 }, z.core.$strip>;
 export type ServerInput = z.infer<typeof ServerInput>;
 export declare const Discovery: z.ZodObject<{

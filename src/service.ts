@@ -13,10 +13,11 @@ import {
 
 export interface Storage {
   get(key: string): Promise<unknown>;
-  set(key: string, value: Registry): Promise<void>;
+  set(key: string, value: Registry | Record<string, string>): Promise<void>;
   remove?(key: string): Promise<void>;
 }
 export const REGISTRY_KEY = "registry";
+export const SECRETS_KEY = "secrets";
 // Storage is scoped to the plugin ID, so different OpenCode locations share it.
 const queueKey = Symbol.for("opencode-localllm.registry.v1.queue");
 type Queue = { pending: Promise<unknown> };
@@ -57,6 +58,44 @@ export class LocalLLMService {
       return this.snapshot();
     });
   }
+  private async loadSecrets(): Promise<Record<string, string>> {
+    const raw = await this.storage.get(SECRETS_KEY);
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+      return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (typeof v === "string" && v) out[k] = v;
+    }
+    return out;
+  }
+  private async setSecret(
+    serverID: string,
+    secret: string | undefined,
+  ): Promise<void> {
+    const secrets = await this.loadSecrets();
+    if (secret) {
+      secrets[serverID] = secret;
+      await this.storage.set(SECRETS_KEY, secrets);
+    } else if (serverID in secrets) {
+      delete secrets[serverID];
+      if (Object.keys(secrets).length === 0 && this.storage.remove)
+        await this.storage.remove(SECRETS_KEY);
+      else await this.storage.set(SECRETS_KEY, secrets);
+    }
+  }
+  private async serverKey(
+    server: Pick<Server, "id" | "apiKeyEnv" | "hasApiKey">,
+  ): Promise<string | undefined> {
+    if (server.apiKeyEnv) return this.key(server);
+    if (!server.hasApiKey) return undefined;
+    const secrets = await this.loadSecrets();
+    const secret = secrets[server.id];
+    if (!secret)
+      throw new Error(
+        "Saved API key is missing. Edit this server to re-enter the API key.",
+      );
+    return secret;
+  }
   async authorization(id: string): Promise<string | undefined> {
     if (!id.startsWith("localllm-")) return undefined;
     const saved = await this.storage.get(REGISTRY_KEY);
@@ -69,7 +108,7 @@ export class LocalLLMService {
     }
     const server = this.registry.servers.find((s) => `localllm-${s.id}` === id);
     if (!server) return undefined;
-    const key = this.key(server);
+    const key = await this.serverKey(server);
     return key ? `Bearer ${key}` : undefined;
   }
   private async commit(
@@ -108,7 +147,8 @@ export class LocalLLMService {
   }
   async probe(input: ServerInput, signal?: AbortSignal): Promise<Discovery> {
     const checked = ServerInput.parse(input);
-    return discover(normalizeBaseURL(checked.address), this.key(checked), {
+    const key = checked.apiKey ?? this.key(checked);
+    return discover(normalizeBaseURL(checked.address), key, {
       ...this.options,
       backendHint: checked.backendHint,
       signal,
@@ -140,11 +180,14 @@ export class LocalLLMService {
           "This URL is already saved. Edit or refresh the existing server.",
         );
       const now = new Date().toISOString();
+      const id = randomUUID();
+      const hasApiKey = Boolean(checked.apiKey && !checked.apiKeyEnv);
       const server: Server = {
-        id: randomUUID(),
+        id,
         name: checked.name,
         baseURL,
         apiKeyEnv: checked.apiKeyEnv,
+        ...(hasApiKey ? { hasApiKey: true } : {}),
         backend: found.backend,
         backendHint: checked.backendHint,
         models: found.models,
@@ -160,6 +203,7 @@ export class LocalLLMService {
       };
       const next = this.snapshot();
       next.servers.push(server);
+      if (hasApiKey) await this.setSecret(id, checked.apiKey);
       return this.commit(next, signal);
     });
   }
@@ -173,6 +217,7 @@ export class LocalLLMService {
           id: s.id,
           baseURL: s.baseURL,
           apiKeyEnv: s.apiKeyEnv,
+          hasApiKey: s.hasApiKey,
           backendHint: s.backendHint,
         }));
     });
@@ -181,11 +226,15 @@ export class LocalLLMService {
       targets.map(async (target) => {
         const now = new Date().toISOString();
         try {
-          const found = await discover(target.baseURL, this.key(target), {
-            ...this.options,
-            backendHint: target.backendHint,
-            signal,
-          });
+          const found = await discover(
+            target.baseURL,
+            await this.serverKey(target),
+            {
+              ...this.options,
+              backendHint: target.backendHint,
+              signal,
+            },
+          );
           return { target, now, ok: true as const, found };
         } catch (error) {
           if (signal?.aborted) throw error;
@@ -205,7 +254,8 @@ export class LocalLLMService {
         if (
           !server ||
           server.baseURL !== result.target.baseURL ||
-          server.apiKeyEnv !== result.target.apiKeyEnv
+          server.apiKeyEnv !== result.target.apiKeyEnv ||
+          Boolean(server.hasApiKey) !== Boolean(result.target.hasApiKey)
         )
           continue;
         if (result.ok) {
@@ -247,19 +297,46 @@ export class LocalLLMService {
         this.registry.servers.some((s) => s.id !== id && s.baseURL === baseURL)
       )
         throw new Error("Another saved server already uses this URL.");
+      const nextHasApiKey = checked.apiKeyEnv
+        ? false
+        : checked.clearApiKey
+          ? false
+          : checked.apiKey
+            ? true
+            : Boolean(server.hasApiKey);
+      const authChanged =
+        server.apiKeyEnv !== checked.apiKeyEnv ||
+        Boolean(checked.apiKey) ||
+        (Boolean(server.hasApiKey) && !nextHasApiKey);
+      const probeKey = checked.apiKey
+        ? checked.apiKey
+        : checked.apiKeyEnv
+          ? this.key(checked)
+          : nextHasApiKey
+            ? await this.serverKey(server)
+            : undefined;
       return {
-        connectionChanged:
-          server.baseURL !== baseURL || server.apiKeyEnv !== checked.apiKeyEnv,
+        connectionChanged: server.baseURL !== baseURL || authChanged,
         hintCleared: Boolean(server.backendHint) && !checked.backendHint,
+        nextHasApiKey,
+        probeKey,
       };
     });
     // Names and metadata hints can be edited while offline. Connection edits must be verified.
     let found: Discovery | undefined;
     if (plan.connectionChanged) {
-      found = await this.probe(checked, signal);
+      found = await discover(baseURL, plan.probeKey, {
+        ...this.options,
+        backendHint: checked.backendHint,
+        signal,
+      });
     } else if (plan.hintCleared) {
       try {
-        found = await this.probe(checked, signal);
+        found = await discover(baseURL, plan.probeKey, {
+          ...this.options,
+          backendHint: checked.backendHint,
+          signal,
+        });
       } catch (error) {
         if (signal?.aborted) throw error;
       }
@@ -280,31 +357,43 @@ export class LocalLLMService {
           error: null,
         };
       }
+      const hadApiKey = Boolean(server.hasApiKey);
       server.name = checked.name;
       server.baseURL = baseURL;
       server.apiKeyEnv = checked.apiKeyEnv;
+      server.hasApiKey = plan.nextHasApiKey ? true : undefined;
       server.backendHint = checked.backendHint;
       if (checked.backendHint) server.backend = checked.backendHint;
+      if (checked.apiKey && !checked.apiKeyEnv) {
+        await this.setSecret(id, checked.apiKey);
+      } else if (hadApiKey && !plan.nextHasApiKey) {
+        await this.setSecret(id, undefined);
+      }
       return this.commit(next, signal);
     });
   }
   async remove(id: string): Promise<Registry> {
     return this.serial(async () => {
       const next = this.snapshot();
-      this.server(next, id);
+      const target = this.server(next, id);
       next.servers = next.servers.filter((s) => s.id !== id);
-      return this.commit(next);
+      const committed = await this.commit(next);
+      if (target.hasApiKey) await this.setSecret(id, undefined);
+      return committed;
     });
   }
   async clear(): Promise<Registry> {
     return this.serial(async () => {
+      const hadSecrets = this.registry.servers.some((s) => s.hasApiKey);
       if (this.storage.remove) {
         await this.storage.remove(REGISTRY_KEY);
+        if (hadSecrets) await this.storage.remove(SECRETS_KEY);
         this.registry = emptyRegistry();
         this.needsReload = true;
         await this.retryRegistration();
         return this.snapshot();
       }
+      if (hadSecrets) await this.storage.set(SECRETS_KEY, {});
       return this.commit({
         ...emptyRegistry(),
         revision: this.registry.revision,

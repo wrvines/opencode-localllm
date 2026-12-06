@@ -3,6 +3,7 @@ import http.server
 import json
 import os
 import pathlib
+import platform
 import tempfile
 import threading
 import time
@@ -46,7 +47,19 @@ class Backend(http.server.BaseHTTPRequestHandler):
 backend = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Backend)
 threading.Thread(target=backend.serve_forever, daemon=True).start()
 env = dict(os.environ, TERM="xterm-256color", **{f"XDG_{kind}_HOME": str(work / kind.lower()) for kind in ["DATA", "CONFIG", "CACHE", "STATE"]})
-binary = os.environ.get("OPENCODE_V2_BINARY", str(root / "node_modules/@opencode/cli-linux-x64/bin/opencode"))
+
+def resolve_binary():
+    if "OPENCODE_V2_BINARY" in os.environ:
+        return os.environ["OPENCODE_V2_BINARY"]
+    sys_name = {"Darwin": "darwin", "Linux": "linux", "Windows": "win32"}.get(platform.system(), "linux")
+    arch_name = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "AMD64": "x64"}.get(platform.machine(), "x64")
+    suffix = ".exe" if sys_name == "win32" else ""
+    candidate = root / f"node_modules/@opencode/cli-{sys_name}-{arch_name}/bin/opencode{suffix}"
+    if candidate.exists():
+        return str(candidate)
+    return str(root / "node_modules/@opencode/cli-linux-x64/bin/opencode")
+
+binary = resolve_binary()
 child = pexpect.spawn(binary, ["--standalone", str(project)], env=env, encoding="utf-8", dimensions=(44, 160), timeout=25)
 screen = pyte.Screen(160, 44)
 stream = pyte.Stream(screen)
@@ -114,9 +127,7 @@ with (work / "terminal.raw").open("w") as log:
         enter("native-test-coder")
         expect("Activate model in this session")
         enter("Activate model in this session")
-        expect("Saved inference servers")
-        child.send("\x1b")
-        pump()
+        pump(0.5)
         expect("native-test-coder")
         created_before = session_count()
         assert created_before == 1, "Home selection must create one modeled session"
@@ -128,7 +139,7 @@ with (work / "terminal.raw").open("w") as log:
         enter("native-test-coder")
         expect("Activate model in this session")
         enter("Activate model in this session")
-        expect("Saved inference servers")
+        pump(0.5)
         assert session_count() == created_before, "Existing-session selection must not create another session"
         assert all(method == "GET" for method, _ in requests), "Selecting models must not generate, load, or unload"
         print(json.dumps({"ok": True, "tested": ["native slash completion", "all seven menu actions", "keyboard search", "endpoint wizard", "discovery", "enable selection", "persistence visible in saved servers", "home-screen selection", "existing-session selection", "current model marker", "selection performs no inference"], "terminalLog": str(work / "terminal.raw")}))

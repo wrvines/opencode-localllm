@@ -398,6 +398,70 @@ export declare const LocalLLM: {
                 operation: z.ZodObject<{}, z.core.$strip>;
             };
         };
+        readonly clear: {
+            readonly input: z.ZodObject<{}, z.core.$strip>;
+            readonly output: z.ZodObject<{
+                version: z.ZodLiteral<1>;
+                revision: z.ZodNumber;
+                servers: z.ZodArray<z.ZodObject<{
+                    id: z.ZodString;
+                    name: z.ZodString;
+                    baseURL: z.ZodString;
+                    apiKeyEnv: z.ZodOptional<z.ZodString>;
+                    backend: z.ZodEnum<{
+                        llamacpp: "llamacpp";
+                        unsloth: "unsloth";
+                        ollama: "ollama";
+                        lmstudio: "lmstudio";
+                        vllm: "vllm";
+                        sglang: "sglang";
+                        openai: "openai";
+                    }>;
+                    backendHint: z.ZodOptional<z.ZodEnum<{
+                        llamacpp: "llamacpp";
+                        unsloth: "unsloth";
+                        ollama: "ollama";
+                        lmstudio: "lmstudio";
+                        vllm: "vllm";
+                        sglang: "sglang";
+                        openai: "openai";
+                    }>>;
+                    models: z.ZodArray<z.ZodObject<{
+                        name: z.ZodString;
+                        contextWindow: z.ZodNullable<z.ZodNumber>;
+                        maxOutputTokens: z.ZodNullable<z.ZodNumber>;
+                        tools: z.ZodNullable<z.ZodBoolean>;
+                        reasoning: z.ZodNullable<z.ZodBoolean>;
+                        vision: z.ZodNullable<z.ZodBoolean>;
+                        loaded: z.ZodNullable<z.ZodBoolean>;
+                        id: z.ZodString;
+                    }, z.core.$strip>>;
+                    enabledModelIDs: z.ZodArray<z.ZodString>;
+                    favorites: z.ZodArray<z.ZodString>;
+                    overrides: z.ZodRecord<z.ZodString, z.ZodObject<{
+                        name: z.ZodOptional<z.ZodString>;
+                        contextWindow: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+                        maxOutputTokens: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
+                        tools: z.ZodOptional<z.ZodNullable<z.ZodBoolean>>;
+                        reasoning: z.ZodOptional<z.ZodNullable<z.ZodBoolean>>;
+                        vision: z.ZodOptional<z.ZodNullable<z.ZodBoolean>>;
+                    }, z.core.$strip>>;
+                    runtime: z.ZodObject<{
+                        state: z.ZodEnum<{
+                            unknown: "unknown";
+                            online: "online";
+                            offline: "offline";
+                        }>;
+                        checkedAt: z.ZodNullable<z.ZodString>;
+                        lastSuccess: z.ZodNullable<z.ZodString>;
+                        error: z.ZodNullable<z.ZodString>;
+                    }, z.core.$strip>;
+                }, z.core.$strip>>;
+            }, z.core.$strip>;
+            readonly errors: {
+                operation: z.ZodObject<{}, z.core.$strip>;
+            };
+        };
         readonly enable: {
             readonly input: z.ZodObject<{
                 serverID: z.ZodString;

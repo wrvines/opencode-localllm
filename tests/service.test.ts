@@ -228,3 +228,93 @@ test("rename and backend changes preserve identity even offline; overrides stay 
   assert.equal(next.servers[0]?.runtime.state, "offline");
   assert.equal(providers(next)[0]?.info.id, providerID(registry.servers[0]!));
 });
+test("clearing backendHint re-detects when online and stays editable offline; empty override deletes key", async () => {
+  const f = fixture();
+  await f.service.initialize();
+  const added = await f.service.add(
+    { name: "Primary", address: "lan:8890", backendHint: "unsloth" },
+    ["coder"],
+  );
+  const id = added.servers[0]!.id;
+  assert.equal(added.servers[0]?.backend, "unsloth");
+  const autoOnline = await f.service.edit(id, {
+    name: "Primary",
+    address: "lan:8890",
+  });
+  assert.equal(autoOnline.servers[0]?.backendHint, undefined);
+  assert.equal(autoOnline.servers[0]?.backend, "llamacpp");
+  await f.service.preference(
+    { serverID: id, modelID: "coder" },
+    { override: { tools: true } },
+  );
+  const clearedOverride = await f.service.preference(
+    { serverID: id, modelID: "coder" },
+    { override: {} },
+  );
+  assert.equal("coder" in clearedOverride.servers[0]!.overrides, false);
+  await f.service.edit(id, {
+    name: "Primary",
+    address: "lan:8890",
+    backendHint: "unsloth",
+  });
+  f.catalogs.set("8890", null);
+  const autoOffline = await f.service.edit(id, {
+    name: "Renamed Offline",
+    address: "lan:8890",
+  });
+  assert.equal(autoOffline.servers[0]?.name, "Renamed Offline");
+  assert.equal(autoOffline.servers[0]?.backendHint, undefined);
+});
+test("slow refresh does not block concurrent reads/preferences, and clear + authorization stay consistent", async () => {
+  const f = fixture();
+  let releaseRefresh!: () => void;
+  let refreshStarted!: () => void;
+  const started = new Promise<void>((r) => {
+    refreshStarted = r;
+  });
+  const gate = new Promise<void>((r) => {
+    releaseRefresh = r;
+  });
+  let slowMode = false;
+  const slowService = new LocalLLMService(
+    f.storage,
+    f.reload,
+    {
+      fetch: async (url) => {
+        if (slowMode && String(url).endsWith("/v1/models")) {
+          refreshStarted();
+          await gate;
+        }
+        return String(url).endsWith("/v1/models")
+          ? Response.json({ data: [{ id: "coder" }] })
+          : Response.json({}, { status: 404 });
+      },
+    },
+    { LAN_KEY: "private-secret" },
+  );
+  await slowService.initialize();
+  const added = await slowService.add(
+    { name: "Primary", address: "lan:8890", apiKeyEnv: "LAN_KEY" },
+    ["coder"],
+  );
+  const server = added.servers[0]!;
+  assert.equal(await slowService.authorization("anthropic"), undefined);
+  assert.equal(
+    await slowService.authorization(providerID(server)),
+    "Bearer private-secret",
+  );
+  slowMode = true;
+  const refreshing = slowService.refresh(server.id);
+  await started;
+  // Must resolve immediately while refresh is awaiting network I/O.
+  const fav = await slowService.preference(
+    { serverID: server.id, modelID: "coder" },
+    { favorite: true },
+  );
+  assert.deepEqual(fav.servers[0]?.favorites, ["coder"]);
+  releaseRefresh();
+  const afterRefresh = await refreshing;
+  assert.deepEqual(afterRefresh.servers[0]?.favorites, ["coder"]);
+  const wiped = await slowService.clear();
+  assert.equal(wiped.servers.length, 0);
+});

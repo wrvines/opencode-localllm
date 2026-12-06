@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { discover } from "../src/adapters.js";
-import { normalizeBaseURL } from "../src/url.js";
+import { apiRoot, normalizeBaseURL } from "../src/url.js";
 
 export function backend(
   routes: Record<string, unknown>,
@@ -46,6 +46,14 @@ test("normalizes LAN addresses, full completion URLs, IPv6 and proxy prefixes", 
     "https://lan/compatible",
   );
   assert.equal(normalizeBaseURL("[::1]:8899"), "http://[::1]:8899/v1");
+  assert.equal(apiRoot("http://lan:8890/v1"), "http://lan:8890");
+  assert.equal(apiRoot("https://lan/proxy/v1"), "https://lan/proxy");
+  assert.equal(apiRoot("https://lan/api/v1"), "https://lan");
+  assert.equal(apiRoot("https://lan/proxy/api/v1"), "https://lan/proxy");
+  assert.equal(
+    apiRoot("https://lan/api/inference"),
+    "https://lan/api/inference",
+  );
   for (const input of [
     "ftp://lan:8890",
     "http://user:secret@lan",

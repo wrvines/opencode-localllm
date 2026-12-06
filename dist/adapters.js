@@ -172,8 +172,10 @@ export const ollama = {
         const models = [];
         // Bound native metadata concurrency; /api/show is read-only and never loads weights.
         const tags = response.models.map(object);
-        for (let i = 0; i < tags.length; i += 4) {
-            const batch = await Promise.all(tags.slice(i, i + 4).map(async (m) => {
+        for (let i = 0; i < tags.length; i += 6) {
+            if (probe.aborted?.())
+                return undefined;
+            const batch = await Promise.all(tags.slice(i, i + 6).map(async (m) => {
                 const id = string(m.model) ?? string(m.name);
                 if (!id)
                     return undefined;
@@ -181,6 +183,10 @@ export const ollama = {
                 const caps = Array.isArray(show.capabilities)
                     ? show.capabilities
                     : undefined;
+                if (caps &&
+                    caps.includes("embedding") &&
+                    !caps.includes("completion"))
+                    return undefined;
                 const live = running?.find((r) => r.model === id || r.name === id);
                 const configuredContext = typeof show.parameters === "string"
                     ? number(Number(show.parameters.match(/^\s*num_ctx\s+(\d+)\s*$/m)?.[1]))
@@ -195,6 +201,8 @@ export const ollama = {
                     loaded: running ? Boolean(live) : null,
                 };
             }));
+            if (probe.aborted?.())
+                return undefined;
             for (const model of batch)
                 if (model)
                     models.push(model);
@@ -239,14 +247,21 @@ export async function discover(baseURL, apiKey, options = {}) {
     const signal = options.signal
         ? AbortSignal.any([options.signal, deadline])
         : deadline;
+    const cleanup = new AbortController();
     const root = apiRoot(baseURL);
     const failures = [];
+    let oversized = false;
+    let redirected = false;
     const cache = new Map();
     async function fetchJSON(path, body) {
         try {
             const probeSignal = path === "/v1/models"
-                ? signal
-                : AbortSignal.any([signal, AbortSignal.timeout(1500)]);
+                ? AbortSignal.any([signal, cleanup.signal])
+                : AbortSignal.any([
+                    signal,
+                    cleanup.signal,
+                    AbortSignal.timeout(1500),
+                ]);
             const response = await request(path === "/v1/models" ? `${baseURL}/models` : root + path, {
                 method: body ? "POST" : "GET",
                 signal: probeSignal,
@@ -275,13 +290,19 @@ export async function discover(baseURL, apiKey, options = {}) {
                 size += part.value.byteLength;
                 if (size > 4 * 1024 * 1024) {
                     await reader.cancel();
-                    throw new Error("Model metadata exceeds 4 MiB.");
+                    oversized = true;
+                    return undefined;
                 }
                 chunks.push(part.value);
             }
             return JSON.parse(Buffer.concat(chunks).toString("utf8"));
         }
-        catch {
+        catch (error) {
+            const detail = error instanceof Error
+                ? `${error.message} ${error.cause instanceof Error ? error.cause.message : ""}`
+                : "";
+            if (/redirect/i.test(detail))
+                redirected = true;
             return undefined;
         }
     }
@@ -292,24 +313,62 @@ export async function discover(baseURL, apiKey, options = {}) {
             return cache.get(path);
         },
         post: fetchJSON,
+        aborted: () => signal.aborted,
     };
-    const catalog = await probe.get("/v1/models");
-    for (const adapter of adapters) {
+    try {
+        const catalog = await probe.get("/v1/models");
         if (options.signal?.aborted)
             throw new Error("Discovery cancelled. No connection changes were saved.");
-        const models = await adapter.discover(probe, catalog);
-        if (options.signal?.aborted)
-            throw new Error("Discovery cancelled. No connection changes were saved.");
-        if (models !== undefined) {
+        if (catalog === undefined &&
+            (failures.includes(401) || failures.includes(403)))
+            throw new Error("Authentication rejected. Check the API key environment variable and endpoint permissions.");
+        const first = adapters[0];
+        const initialModels = await first.discover(probe, catalog);
+        if (initialModels !== undefined) {
             return {
-                backend: options.backendHint ?? adapter.backend,
-                models: [...new Map(models.map((m) => [m.id, m])).values()],
+                backend: options.backendHint ?? first.backend,
+                models: [...new Map(initialModels.map((m) => [m.id, m])).values()],
             };
         }
+        // Prefetch primary read-only fingerprint routes concurrently so dropping proxies
+        // do not exhaust the 8s deadline with sequential 1.5s probe timeouts.
+        for (const path of [
+            "/api/v1/models",
+            "/props",
+            "/models",
+            "/model_info",
+            "/api/tags",
+            "/version",
+        ])
+            void probe.get(path);
+        for (const adapter of adapters.slice(1)) {
+            if (options.signal?.aborted)
+                throw new Error("Discovery cancelled. No connection changes were saved.");
+            if (deadline.aborted)
+                break;
+            const models = await adapter.discover(probe, catalog);
+            if (options.signal?.aborted)
+                throw new Error("Discovery cancelled. No connection changes were saved.");
+            if (deadline.aborted)
+                break;
+            if (models !== undefined) {
+                return {
+                    backend: options.backendHint ?? adapter.backend,
+                    models: [...new Map(models.map((m) => [m.id, m])).values()],
+                };
+            }
+        }
+        if (failures.includes(401) || failures.includes(403))
+            throw new Error("Authentication rejected. Check the API key environment variable and endpoint permissions.");
+        if (oversized)
+            throw new Error("Model metadata response exceeded 4 MiB. Check that the URL points to an inference API endpoint.");
+        if (redirected)
+            throw new Error("Endpoint responded with a redirect, which is rejected to avoid forwarding credentials. Enter the final direct API URL.");
+        throw new Error(signal.aborted
+            ? "Discovery timed out or was cancelled. The saved connection is preserved."
+            : "No model catalog found. Check the host, port, API base path, and server availability.");
     }
-    if (failures.includes(401) || failures.includes(403))
-        throw new Error("Authentication rejected. Check the API key environment variable and endpoint permissions.");
-    throw new Error(signal.aborted
-        ? "Discovery timed out or was cancelled. The saved connection is preserved."
-        : "No model catalog found. Check the host, port, API base path, and server availability.");
+    finally {
+        cleanup.abort();
+    }
 }

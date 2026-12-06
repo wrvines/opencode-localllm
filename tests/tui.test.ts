@@ -34,6 +34,7 @@ function harness() {
     refresh: (input) => service.refresh(input.serverID),
     edit: (input) => service.edit(input.serverID, input.server),
     remove: (input) => service.remove(input.serverID),
+    clear: () => service.clear(),
     enable: (input) => service.enable(input.serverID, input.enabled),
     preference: (input) => service.preference(input, input),
     resolve: async (ref) => ({
@@ -45,6 +46,8 @@ function harness() {
     prompts: (string | undefined)[] = [],
     confirms: boolean[] = [];
   const menus: string[][] = [],
+    descriptions: string[][] = [],
+    toasts: { title?: string; message: string; variant?: string }[] = [],
     alerts: string[] = [],
     switches: unknown[] = [],
     creates: unknown[] = [];
@@ -57,6 +60,7 @@ function harness() {
       dialog: {
         select: async (options) => {
           menus.push(options.options.map((o) => o.title));
+          descriptions.push(options.options.map((o) => o.description ?? ""));
           const choice = choices.shift();
           if (choice === undefined) return undefined;
           const option = options.options.find((o) =>
@@ -71,7 +75,11 @@ function harness() {
           alerts.push(o.message);
         },
       },
-      toast: { show() {} },
+      toast: {
+        show(t) {
+          toasts.push(t);
+        },
+      },
       router: {
         current: () => route,
         navigate: (to) => {
@@ -108,6 +116,8 @@ function harness() {
     prompts,
     confirms,
     menus,
+    descriptions,
+    toasts,
     alerts,
     switches,
     creates,
@@ -229,4 +239,109 @@ test("browser shows unknown metadata and warns only for an affected current mode
     missingActive(registry, { providerID: "unrelated", modelID: "old" }),
     undefined,
   );
+});
+test("remembered swapped model IDs do not inflate enabled count and survive Disable all", async () => {
+  let served = ["old-coder"];
+  let stored: Registry | undefined;
+  const service = new LocalLLMService(
+    {
+      get: async () => stored,
+      set: async (_, v) => {
+        stored = v;
+      },
+    },
+    async () => {},
+    {
+      fetch: async (url) =>
+        String(url).endsWith("/v1/models")
+          ? Response.json({ data: served.map((id) => ({ id })) })
+          : Response.json({}, { status: 404 }),
+    },
+  );
+  await service.initialize();
+  const h = harness();
+  h.api.list = async () => service.snapshot();
+  h.api.enable = (input) => service.enable(input.serverID, input.enabled);
+  const added = await service.add({ name: "Primary", address: "lan:8890" }, [
+    "old-coder",
+  ]);
+  served = ["new-coder"];
+  await service.refresh(added.servers[0]!.id);
+  h.choices.push(
+    "Enable or disable models",
+    "Primary",
+    "Disable all models",
+    "Save selection (0 enabled)",
+    undefined,
+  );
+  await h.menu.open();
+  assert.match(h.descriptions[1]?.[0] ?? "", /0 enabled/);
+  assert.deepEqual(service.snapshot().servers[0]?.enabledModelIDs, [
+    "old-coder",
+  ]);
+});
+test("edit preserves current backendHint first; browse loops sub-actions and auto-closes on switch", async () => {
+  const h = harness();
+  await h.service.initialize();
+  await h.service.add(
+    { name: "Studio", address: "lan:8888", backendHint: "unsloth" },
+    ["coder"],
+  );
+  h.choices.push(
+    "Edit existing server",
+    "Studio",
+    "Unsloth Studio (current)",
+    "Browse available models",
+    "coder",
+    "Add favorite",
+    "Activate model in this session",
+  );
+  h.prompts.push("Studio Renamed", "http://lan:8888/v1", "");
+  await h.menu.open();
+  assert.equal(h.service.snapshot().servers[0]?.backendHint, "unsloth");
+  assert.equal(h.service.snapshot().servers[0]?.name, "Studio Renamed");
+  assert.deepEqual(h.service.snapshot().servers[0]?.favorites, ["coder"]);
+  assert.equal(h.creates.length, 1);
+  // Menu closed automatically after switch without needing an extra undefined/Escape.
+  assert.equal(h.choices.length, 0);
+});
+test("single-server refresh toast ignores unrelated offline servers", async () => {
+  const onlinePorts = new Set(["8890"]);
+  let stored: Registry | undefined;
+  const service = new LocalLLMService(
+    {
+      get: async () => stored,
+      set: async (_, v) => {
+        stored = v;
+      },
+    },
+    async () => {},
+    {
+      fetch: async (url) => {
+        const u = new URL(String(url));
+        if (!onlinePorts.has(u.port)) throw new Error("offline");
+        return u.pathname === "/v1/models"
+          ? Response.json({ data: [{ id: "coder" }] })
+          : Response.json({}, { status: 404 });
+      },
+    },
+  );
+  await service.initialize();
+  const h = harness();
+  h.api.list = async () => service.snapshot();
+  h.api.refresh = (input) => service.refresh(input.serverID);
+  onlinePorts.add("8899");
+  await service.add({ name: "Primary", address: "lan:8890" }, ["coder"]);
+  await service.add({ name: "OfflineBox", address: "lan:8899" }, ["coder"]);
+  onlinePorts.delete("8899");
+  await service.refresh();
+  h.choices.push(
+    "Refresh model lists",
+    "Choose a server",
+    "Primary",
+    undefined,
+  );
+  await h.menu.open();
+  const completionToast = h.toasts.find((t) => t.title === "Refresh complete");
+  assert.equal(completionToast?.variant, "success");
 });

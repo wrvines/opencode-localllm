@@ -282,6 +282,75 @@ test("discovery respects cancellation and limits response body size", async () =
     discover("http://lan:8890/v1", undefined, {
       fetch: async () => new Response(" ".repeat(4 * 1024 * 1024 + 1)),
     }),
-    /No model catalog/,
+    /4 MiB/,
+  );
+  await assert.rejects(
+    discover("http://lan:8890/v1", undefined, {
+      fetch: async () => {
+        throw new TypeError("fetch failed", {
+          cause: new Error("unexpected redirect"),
+        });
+      },
+    }),
+    /redirect/i,
+  );
+});
+test("api/v1 base URLs do not double-prefix native probes and 401 short-circuits extra probes", async () => {
+  const calls: string[] = [];
+  const found = await discover("https://lan/api/v1", undefined, {
+    fetch: mock(
+      {
+        "/api/v1/models": {
+          models: [{ key: "coder", type: "llm", max_context_length: 8192 }],
+        },
+      },
+      calls,
+    ),
+  });
+  assert.equal(found.backend, "lmstudio");
+  assert.ok(calls.every((c) => !c.includes("/api/api/")));
+  const authCalls: string[] = [];
+  await assert.rejects(
+    discover("http://lan:8890/v1", "bad-key", {
+      fetch: async (url) => {
+        authCalls.push(new URL(String(url)).pathname);
+        return Response.json({}, { status: 401 });
+      },
+    }),
+    /Authentication rejected/,
+  );
+  assert.deepEqual(authCalls, ["/v1/models"]);
+});
+test("Ollama filters embedding-only models and fails cleanly when discovery deadline expires mid-show", async () => {
+  const found = await discover("http://lan:11434/v1", undefined, {
+    fetch: mock({
+      "/api/tags": {
+        models: [{ model: "nomic-embed-text" }, { model: "coder:latest" }],
+      },
+      "/api/show": { capabilities: ["embedding"] },
+    }),
+  });
+  assert.equal(found.backend, "ollama");
+  assert.deepEqual(found.models, []);
+  await assert.rejects(
+    discover("http://lan:11434/v1", undefined, {
+      timeoutMs: 40,
+      fetch: async (url, init) => {
+        const path = new URL(String(url)).pathname;
+        if (path === "/api/tags")
+          return Response.json({ models: [{ model: "coder" }] });
+        if (path === "/api/show") {
+          await new Promise((resolve, reject) => {
+            const t = setTimeout(resolve, 200);
+            init?.signal?.addEventListener("abort", () => {
+              clearTimeout(t);
+              reject(new Error("aborted"));
+            });
+          });
+        }
+        return Response.json({}, { status: 404 });
+      },
+    }),
+    /timed out/,
   );
 });

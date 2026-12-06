@@ -17,23 +17,27 @@ import {
 
 function createAPI(ctx: Plugin.Context) {
   const rpc = ctx.client.rpc(LocalLLM);
-  const options = { location: ctx.location ?? ctx.data.location.default() };
+  const options = () => ({
+    location: ctx.location ?? ctx.data.location.default(),
+  });
   return {
-    list: (input: Parameters<typeof rpc.list>[0]) => rpc.list(input, options),
+    list: (input: Parameters<typeof rpc.list>[0]) => rpc.list(input, options()),
     probe: (input: Parameters<typeof rpc.probe>[0]) =>
-      rpc.probe(input, options),
-    add: (input: Parameters<typeof rpc.add>[0]) => rpc.add(input, options),
+      rpc.probe(input, options()),
+    add: (input: Parameters<typeof rpc.add>[0]) => rpc.add(input, options()),
     refresh: (input: Parameters<typeof rpc.refresh>[0]) =>
-      rpc.refresh(input, options),
-    edit: (input: Parameters<typeof rpc.edit>[0]) => rpc.edit(input, options),
+      rpc.refresh(input, options()),
+    edit: (input: Parameters<typeof rpc.edit>[0]) => rpc.edit(input, options()),
     remove: (input: Parameters<typeof rpc.remove>[0]) =>
-      rpc.remove(input, options),
+      rpc.remove(input, options()),
+    clear: (input: Parameters<typeof rpc.clear>[0]) =>
+      rpc.clear(input, options()),
     enable: (input: Parameters<typeof rpc.enable>[0]) =>
-      rpc.enable(input, options),
+      rpc.enable(input, options()),
     preference: (input: Parameters<typeof rpc.preference>[0]) =>
-      rpc.preference(input, options),
+      rpc.preference(input, options()),
     resolve: (input: Parameters<typeof rpc.resolve>[0]) =>
-      rpc.resolve(input, options),
+      rpc.resolve(input, options()),
   };
 }
 export type API = Pick<
@@ -74,6 +78,8 @@ export interface MenuContext {
 }
 const yn = (value: boolean | null) =>
   value === null ? "unknown" : value ? "yes" : "no";
+const activeEnabledCount = (server: Server) =>
+  server.models.filter((m) => server.enabledModelIDs.includes(m.id)).length;
 export function modelDescription(server: Server, model: Model): string {
   const m = effectiveModel(server, model);
   return `${m.id} | ${server.baseURL} | ${backendLabel(server.backend)} | ${server.runtime.state} | context ${m.contextWindow ?? "unknown"} | max output ${m.maxOutputTokens ?? "unknown"} | tools ${yn(m.tools)} | reasoning ${yn(m.reasoning)} | vision ${yn(m.vision)} | loaded ${yn(m.loaded)}`;
@@ -112,13 +118,17 @@ export class LocalLLMMenu {
         ]);
         if (!choice) return;
         try {
-          if (choice === "add") await this.add();
-          else if (choice === "browse") await this.browse();
-          else if (choice === "refresh") await this.refresh();
-          else {
+          if (choice === "add") {
+            if (await this.add()) return;
+          } else if (choice === "browse") {
+            if (await this.browse()) return;
+          } else if (choice === "refresh") {
+            if (await this.refresh()) return;
+          } else {
             const server = await this.pickServer();
             if (server) {
-              if (choice === "servers") await this.serverMenu(server);
+              if (choice === "servers" && (await this.serverMenu(server)))
+                return;
               if (choice === "enable") await this.enable(server);
               if (choice === "edit") await this.edit(server);
               if (choice === "remove") await this.remove(server);
@@ -167,7 +177,7 @@ export class LocalLLMMenu {
       options: registry.servers.map((s) => ({
         title: s.name,
         value: s.id,
-        description: `${s.baseURL} | ${backendLabel(s.backend)} | ${s.runtime.state} | ${s.enabledModelIDs.length} enabled`,
+        description: `${s.baseURL} | ${backendLabel(s.backend)} | ${s.runtime.state} | ${activeEnabledCount(s)} enabled`,
         footer: s.runtime.error ?? undefined,
       })),
     });
@@ -210,7 +220,9 @@ export class LocalLLMMenu {
     found: Discovery,
     initial: string[] = [],
   ): Promise<string[] | undefined> {
-    const selected = new Set(initial);
+    const available = new Set(found.models.map((m) => m.id));
+    const selected = new Set(initial.filter((id) => available.has(id)));
+    const remembered = initial.filter((id) => !available.has(id));
     while (true) {
       const action = await this.ctx.ui.dialog.select({
         title: `Enable models — ${backendLabel(found.backend)}`,
@@ -230,7 +242,7 @@ export class LocalLLMMenu {
         ],
       });
       if (!action) return;
-      if (action === "@save") return [...selected];
+      if (action === "@save") return [...selected, ...remembered];
       if (action === "@all") found.models.forEach((m) => selected.add(m.id));
       else if (action === "@none") selected.clear();
       else {
@@ -240,16 +252,16 @@ export class LocalLLMMenu {
       }
     }
   }
-  private async add(): Promise<void> {
+  private async add(): Promise<boolean> {
     const input = await this.connection();
-    if (!input) return;
+    if (!input) return false;
     this.ctx.ui.toast.show({
       message: "Checking connectivity and discovering models…",
       variant: "info",
     });
     const found = await this.api.probe(input);
     const enabled = await this.chooseModels(found);
-    if (!enabled) return;
+    if (!enabled) return false;
     const registry = await this.api.add({ server: input, enabled });
     await this.sync();
     const server = registry.servers.at(-1)!;
@@ -260,24 +272,38 @@ export class LocalLLMMenu {
         message: `Switch to an enabled model from ${server.name}?`,
       }))
     )
-      await this.browse(server.id, true);
+      return this.browse(server.id, true);
+    return false;
   }
-  private async serverMenu(server: Server): Promise<void> {
-    const action = await this.select(
-      `${server.name} — ${server.runtime.state}`,
-      [
-        ["browse", "Browse and switch models"],
-        ["refresh", "Refresh this server"],
-        ["enable", "Enable or disable models"],
-        ["edit", "Edit connection and backend label"],
-        ["remove", "Remove server"],
-      ],
-    );
-    if (action === "browse") await this.browse(server.id);
-    if (action === "refresh") await this.refresh(server.id);
-    if (action === "enable") await this.enable(server);
-    if (action === "edit") await this.edit(server);
-    if (action === "remove") await this.remove(server);
+  private async serverMenu(initial: Server): Promise<boolean> {
+    let server: Server | undefined = initial;
+    while (server) {
+      const action = await this.select(
+        `${server.name} — ${server.runtime.state}`,
+        [
+          ["browse", "Browse and switch models"],
+          ["refresh", "Refresh this server"],
+          ["enable", "Enable or disable models"],
+          ["edit", "Edit connection and backend label"],
+          ["remove", "Remove server"],
+        ],
+      );
+      if (!action) return false;
+      if (action === "browse") {
+        if (await this.browse(server.id)) return true;
+      } else if (action === "refresh") {
+        if (await this.refresh(server.id)) return true;
+      } else if (action === "enable") {
+        await this.enable(server);
+      } else if (action === "edit") {
+        await this.edit(server);
+      } else if (action === "remove") {
+        await this.remove(server);
+      }
+      const registry = await this.api.list({});
+      server = registry.servers.find((s) => s.id === initial.id);
+    }
+    return false;
   }
   private async enable(server: Server): Promise<void> {
     const enabled = await this.chooseModels(
@@ -292,12 +318,24 @@ export class LocalLLMMenu {
   private async edit(server: Server): Promise<void> {
     const input = await this.connection(server);
     if (!input) return;
+    const currentHint = server.backendHint;
+    const backendOptions: [string, string][] = currentHint
+      ? [
+          [currentHint, `${backendLabel(currentHint)} (current)`],
+          ["auto", "Detect automatically"],
+          ...Backend.options
+            .filter((b) => b !== currentHint)
+            .map((b) => [b, backendLabel(b)] as [string, string]),
+        ]
+      : [
+          ["auto", "Detect automatically (current)"],
+          ...Backend.options.map(
+            (b) => [b, backendLabel(b)] as [string, string],
+          ),
+        ];
     const backend = await this.select(
       "Backend label (no API or GPU reconfiguration)",
-      [
-        ["auto", "Detect automatically"],
-        ...Backend.options.map((b) => [b, backendLabel(b)] as [string, string]),
-      ],
+      backendOptions,
     );
     if (!backend) return;
     input.backendHint = backend === "auto" ? undefined : Backend.parse(backend);
@@ -315,16 +353,16 @@ export class LocalLLMMenu {
       await this.sync();
     }
   }
-  private async refresh(serverID?: string): Promise<void> {
+  private async refresh(serverID?: string): Promise<boolean> {
     if (!serverID) {
       const scope = await this.select("Refresh model lists", [
         ["all", "All saved servers"],
         ["one", "Choose a server"],
       ]);
-      if (!scope) return;
+      if (!scope) return false;
       if (scope === "one") {
         const server = await this.pickServer();
-        if (!server) return;
+        if (!server) return false;
         serverID = server.id;
       }
     }
@@ -342,20 +380,21 @@ export class LocalLLMMenu {
           message: message + "\nBrowse replacements now?",
         })
       )
-        await this.browse();
-    } else {
-      const offline = registry.servers.filter(
-        (s) => s.runtime.state === "offline",
-      );
-      this.ctx.ui.toast.show({
-        title: "Refresh complete",
-        message: offline.length
-          ? `${offline.map((s) => s.name).join(", ")} offline; saved connections and previous inventories retained.`
-          : "Live inventories updated. Enable newly discovered models from the menu.",
-        variant: offline.length ? "warning" : "success",
-        duration: 7000,
-      });
+        return this.browse();
+      return false;
     }
+    const offline = registry.servers.filter(
+      (s) => (!serverID || s.id === serverID) && s.runtime.state === "offline",
+    );
+    this.ctx.ui.toast.show({
+      title: "Refresh complete",
+      message: offline.length
+        ? `${offline.map((s) => s.name).join(", ")} offline; saved connections and previous inventories retained.`
+        : "Live inventories updated. Enable newly discovered models from the menu.",
+      variant: offline.length ? "warning" : "success",
+      duration: 7000,
+    });
+    return false;
   }
   async switch(ref: ModelRef): Promise<void> {
     const target = await this.api.resolve(ref);
@@ -379,99 +418,113 @@ export class LocalLLMMenu {
       variant: "success",
     });
   }
-  private async browse(serverID?: string, enabledOnly = false): Promise<void> {
-    const registry = await this.api.list({}),
-      current = this.ctx.ui.model.current();
-    const rows = registry.servers
-      .filter((s) => !serverID || s.id === serverID)
-      .flatMap((server) =>
-        server.models
-          .filter((m) => !enabledOnly || server.enabledModelIDs.includes(m.id))
-          .map((m) => ({
-            title: `${current?.providerID === providerID(server) && current.modelID === m.id ? "● " : ""}${server.favorites.includes(m.id) ? "★ " : ""}${effectiveModel(server, m).name}`,
-            value: { serverID: server.id, modelID: m.id },
-            category: server.name,
-            description: modelDescription(server, m),
-            footer: server.enabledModelIDs.includes(m.id)
-              ? "enabled"
-              : "disabled",
-          })),
-      );
-    if (!rows.length) {
-      await this.ctx.ui.dialog.alert({
-        title: "No models available",
-        message:
-          "Add or refresh a server, then enable a model. A healthy empty catalog is saved as empty.",
-      });
-      return;
-    }
-    rows.sort(
-      (a, b) => Number(b.title.includes("★")) - Number(a.title.includes("★")),
-    );
-    const ref = await this.ctx.ui.dialog.select({
-      title: "Available models — ● current, ★ favorite",
-      options: rows,
-      search: (query, options) => {
-        const terms = query.toLowerCase().split(/\s+/);
-        return options.filter((o) =>
-          terms.every((term) =>
-            `${o.title} ${o.category} ${o.description} ${o.footer}`
-              .toLowerCase()
-              .includes(term),
-          ),
+  private async browse(
+    serverID?: string,
+    enabledOnly = false,
+  ): Promise<boolean> {
+    while (true) {
+      let registry = await this.api.list({});
+      const current = this.ctx.ui.model.current();
+      const entries = registry.servers
+        .filter((s) => !serverID || s.id === serverID)
+        .flatMap((server) =>
+          server.models
+            .filter(
+              (m) => !enabledOnly || server.enabledModelIDs.includes(m.id),
+            )
+            .map((m) => ({
+              favorite: server.favorites.includes(m.id),
+              option: {
+                title: `${current?.providerID === providerID(server) && current.modelID === m.id ? "● " : ""}${server.favorites.includes(m.id) ? "★ " : ""}${effectiveModel(server, m).name}`,
+                value: { serverID: server.id, modelID: m.id },
+                category: server.name,
+                description: modelDescription(server, m),
+                footer: server.enabledModelIDs.includes(m.id)
+                  ? "enabled"
+                  : "disabled",
+              },
+            })),
         );
-      },
-    });
-    if (!ref) return;
-    const server = registry.servers.find((s) => s.id === ref.serverID)!;
-    const action = await this.select(ref.modelID, [
-      ["switch", "Activate model in this session"],
-      ["metadata", "View full model metadata"],
-      [
-        "favorite",
-        server.favorites.includes(ref.modelID)
-          ? "Remove favorite"
-          : "Add favorite",
-      ],
-      ["override", "Edit model overrides"],
-    ]);
-    if (action === "metadata")
-      await this.ctx.ui.dialog.alert({
-        title: "Model metadata",
-        message:
-          modelDescription(
-            server,
-            server.models.find((m) => m.id === ref.modelID)!,
-          )
-            .split(" | ")
-            .join("\n") +
-          `\nCurrent: ${current?.providerID === providerID(server) && current.modelID === ref.modelID ? "yes" : "no"}\nUser overrides: ${JSON.stringify(server.overrides[ref.modelID] ?? {})}\nUnknown limits use execution budgets of 4096 context / 1024 output; unknown tools and vision stay disabled until overridden.`,
-      });
-    if (action === "favorite")
-      await this.api.preference({
-        ...ref,
-        favorite: !server.favorites.includes(ref.modelID),
-      });
-    if (action === "override") await this.overrides(server, ref);
-    if (action === "switch") {
-      if (!server.enabledModelIDs.includes(ref.modelID)) {
-        if (
-          !(await this.ctx.ui.dialog.confirm({
-            title: "Enable model",
-            message: "Enable this model in OpenCode before switching?",
-          }))
-        )
-          return;
-        await this.api.enable({
-          serverID: server.id,
-          enabled: [...server.enabledModelIDs, ref.modelID],
+      if (!entries.length) {
+        await this.ctx.ui.dialog.alert({
+          title: "No models available",
+          message:
+            "Add or refresh a server, then enable a model. A healthy empty catalog is saved as empty.",
         });
-        await this.sync();
+        return false;
       }
-      await this.switch(ref);
+      entries.sort((a, b) => Number(b.favorite) - Number(a.favorite));
+      const ref = await this.ctx.ui.dialog.select({
+        title: "Available models — ● current, ★ favorite",
+        options: entries.map((e) => e.option),
+        search: (query, options) => {
+          const terms = query.toLowerCase().split(/\s+/);
+          return options.filter((o) =>
+            terms.every((term) =>
+              `${o.title} ${o.category} ${o.description} ${o.footer}`
+                .toLowerCase()
+                .includes(term),
+            ),
+          );
+        },
+      });
+      if (!ref) return false;
+      while (true) {
+        const server = registry.servers.find((s) => s.id === ref.serverID);
+        const model = server?.models.find((m) => m.id === ref.modelID);
+        if (!server || !model) break;
+        const action = await this.select(ref.modelID, [
+          ["switch", "Activate model in this session"],
+          ["metadata", "View full model metadata"],
+          [
+            "favorite",
+            server.favorites.includes(ref.modelID)
+              ? "Remove favorite"
+              : "Add favorite",
+          ],
+          ["override", "Edit model overrides"],
+        ]);
+        if (!action) break;
+        if (action === "metadata") {
+          await this.ctx.ui.dialog.alert({
+            title: "Model metadata",
+            message:
+              modelDescription(server, model).split(" | ").join("\n") +
+              `\nCurrent: ${current?.providerID === providerID(server) && current.modelID === ref.modelID ? "yes" : "no"}\nUser overrides: ${JSON.stringify(server.overrides[ref.modelID] ?? {})}\nUnknown limits use execution budgets of 4096 context / 1024 output; unknown tools and vision stay disabled until overridden.`,
+          });
+        } else if (action === "favorite") {
+          registry = await this.api.preference({
+            ...ref,
+            favorite: !server.favorites.includes(ref.modelID),
+          });
+        } else if (action === "override") {
+          const updated = await this.overrides(server, ref);
+          if (updated) registry = updated;
+        } else if (action === "switch") {
+          if (!server.enabledModelIDs.includes(ref.modelID)) {
+            if (
+              !(await this.ctx.ui.dialog.confirm({
+                title: "Enable model",
+                message: "Enable this model in OpenCode before switching?",
+              }))
+            )
+              continue;
+            await this.api.enable({
+              serverID: server.id,
+              enabled: [...server.enabledModelIDs, ref.modelID],
+            });
+            await this.sync();
+          }
+          await this.switch(ref);
+          return true;
+        }
+      }
     }
   }
-  private async overrides(server: Server, ref: ModelRef): Promise<void> {
+  private async overrides(
+    server: Server,
+    ref: ModelRef,
+  ): Promise<Registry | undefined> {
     const field = await this.select("Model overrides", [
       ["name", "Friendly name"],
       ["contextWindow", "Context window"],
@@ -481,12 +534,12 @@ export class LocalLLMMenu {
       ["vision", "Vision support"],
       ["reset", "Clear overrides (use native metadata)"],
     ]);
-    if (!field) return;
+    if (!field) return undefined;
     const override: Override = { ...server.overrides[ref.modelID] };
     if (field === "reset") {
-      await this.api.preference({ ...ref, override: {} });
+      const updated = await this.api.preference({ ...ref, override: {} });
       await this.sync();
-      return;
+      return updated;
     }
     if (field === "tools" || field === "reasoning" || field === "vision") {
       const choice = await this.select(field, [
@@ -494,7 +547,7 @@ export class LocalLLMMenu {
         ["false", "Unsupported"],
         ["native", "Use native metadata"],
       ]);
-      if (!choice) return;
+      if (!choice) return undefined;
       if (choice === "native") delete override[field];
       else override[field] = choice === "true";
     } else if (
@@ -507,7 +560,7 @@ export class LocalLLMMenu {
         description: "Leave blank to use native metadata.",
         value: String(override[field] ?? ""),
       });
-      if (value === undefined) return;
+      if (value === undefined) return undefined;
       if (!value.trim()) delete override[field];
       else if (field === "name") override.name = value.trim();
       else {
@@ -517,8 +570,9 @@ export class LocalLLMMenu {
         override[field] = n;
       }
     }
-    await this.api.preference({ ...ref, override });
+    const updated = await this.api.preference({ ...ref, override });
     await this.sync();
+    return updated;
   }
 }
 

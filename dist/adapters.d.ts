@@ -3,6 +3,7 @@ type ObjectValue = Record<string, unknown>;
 export interface Probe {
     get(path: string): Promise<unknown>;
     post(path: string, body: ObjectValue): Promise<unknown>;
+    aborted?: () => boolean;
 }
 export interface Adapter {
     backend: Backend;

@@ -34,13 +34,10 @@ export default Plugin.define({
     });
     // Resolve credentials only while issuing requests, never in persisted provider settings
     // or RPC responses. Native env references work for authenticated discovery too.
-    const auth = await ctx.session.hook("model.request", (input) => {
-      const server = service
-        .snapshot()
-        .servers.find((s) => providerID(s) === input.model.providerID);
-      if (!server) return;
-      const key = service.key(server);
-      if (key) input.headers.Authorization = `Bearer ${key}`;
+    const auth = await ctx.session.hook("model.request", async (input) => {
+      if (!input.model.providerID.startsWith("localllm-")) return;
+      const header = await service.authorization(input.model.providerID);
+      if (header) input.headers.Authorization = header;
     });
     const rpc = await ctx.rpc.register(LocalLLM, {
       list: (_input, call) =>
@@ -73,6 +70,11 @@ export default Plugin.define({
           () => service.remove(input.serverID),
           (msg) => call.error("operation", msg, {}),
         ),
+      clear: (_input, call) =>
+        guarded(
+          () => service.clear(),
+          (msg) => call.error("operation", msg, {}),
+        ),
       enable: (input, call) =>
         guarded(
           () => service.enable(input.serverID, input.enabled),
@@ -88,7 +90,6 @@ export default Plugin.define({
           async () => {
             await service.read();
             const server = service.selectable(input);
-            await service.retryRegistration();
             const id = providerID(server);
             const available = await ctx.model.list();
             if (

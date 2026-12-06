@@ -1,20 +1,33 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { cp, mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { createServer } from "node:http";
 import { OpenCode } from "@opencode/client";
 import { LocalLLM } from "../dist/rpc.js";
 
+function resolveBinary(rootDir) {
+  if (process.env.OPENCODE_V2_BINARY) return process.env.OPENCODE_V2_BINARY;
+  const suffix = process.platform === "win32" ? ".exe" : "";
+  const candidate = join(
+    rootDir,
+    `node_modules/@opencode/cli-${process.platform}-${process.arch}/bin/opencode${suffix}`,
+  );
+  if (existsSync(candidate)) return candidate;
+  return join(rootDir, "node_modules/@opencode/cli-linux-x64/bin/opencode");
+}
+
 const root = resolve(import.meta.dirname, "..");
 const work = await mkdtemp(join(tmpdir(), "localllm-installed-"));
+const npmCache = join(work, "npm-cache");
 const project = join(work, "project");
 await mkdir(project);
 const tar = JSON.parse(
   execFileSync(
     "npm",
-    ["--cache", "/tmp/npm-cache", "pack", "--json", "--pack-destination", work],
+    ["--cache", npmCache, "pack", "--json", "--pack-destination", work],
     { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
   ),
 )[0].filename;
@@ -23,7 +36,7 @@ execFileSync(
   "npm",
   [
     "--cache",
-    "/tmp/npm-cache",
+    npmCache,
     "install",
     "--ignore-scripts",
     "--omit=dev",
@@ -47,9 +60,7 @@ const env = {
   XDG_STATE_HOME: join(work, "state"),
   LAN_TEST_KEY: "test-only-key",
 };
-const binary =
-  process.env.OPENCODE_V2_BINARY ??
-  join(root, "node_modules/@opencode/cli-linux-x64/bin/opencode");
+const binary = resolveBinary(root);
 let logs = "";
 let child;
 async function start() {
@@ -338,6 +349,53 @@ try {
     sharedState.servers.map((s) => s.favorites),
     [["replacement"], ["coder"]],
   );
+  const cleared = await sharedAPI.clear({}, optionsA);
+  assert.equal(cleared.servers.length, 0);
+  await stop();
+  // Verify native zero-JSON `opencode plugin add` / `remove` from a Git repo.
+  const cliWork = join(work, "cli-plugin-flow");
+  const gitRepo = join(cliWork, "repo");
+  await mkdir(gitRepo, { recursive: true });
+  await cp(join(root, "dist"), join(gitRepo, "dist"), { recursive: true });
+  await cp(join(root, "package.json"), join(gitRepo, "package.json"));
+  execFileSync("git", ["init", "-q"], { cwd: gitRepo });
+  execFileSync("git", ["config", "user.email", "test@example.com"], {
+    cwd: gitRepo,
+  });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: gitRepo });
+  execFileSync("git", ["add", "."], { cwd: gitRepo });
+  execFileSync("git", ["commit", "-qm", "init"], { cwd: gitRepo });
+  const cliEnv = {
+    ...process.env,
+    XDG_DATA_HOME: join(cliWork, "data"),
+    XDG_CONFIG_HOME: join(cliWork, "config"),
+    XDG_CACHE_HOME: join(cliWork, "cache"),
+    XDG_STATE_HOME: join(cliWork, "state"),
+  };
+  const spec = `git+file://${gitRepo}`;
+  execFileSync(binary, ["plugin", "add", spec], {
+    env: cliEnv,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const rpcOut = JSON.parse(
+    execFileSync(
+      binary,
+      [
+        "api",
+        "POST",
+        "/api/rpc/localllm/list",
+        "--standalone",
+        "-d",
+        '{"input":{}}',
+      ],
+      { cwd: cliWork, env: cliEnv, encoding: "utf8" },
+    ),
+  );
+  assert.deepEqual(rpcOut.output.servers, []);
+  execFileSync(binary, ["plugin", "remove", spec], {
+    env: cliEnv,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   console.log(
     JSON.stringify({
       ok: true,
@@ -357,6 +415,8 @@ try {
         "unrelated session preservation",
         "persistence across restart",
         "settings preservation",
+        "registry clear RPC",
+        "zero-JSON CLI plugin add and remove",
       ],
     }),
   );

@@ -23,8 +23,8 @@ export class LocalLLMService {
     async initialize() {
         const saved = await this.storage.get(REGISTRY_KEY);
         // Reject corrupt/newer state rather than silently replacing saved endpoints.
-        if (saved !== undefined)
-            this.registry = Registry.parse(saved);
+        this.registry =
+            saved === undefined ? emptyRegistry() : Registry.parse(saved);
     }
     snapshot() {
         return structuredClone(this.registry);
@@ -45,6 +45,23 @@ export class LocalLLMService {
             await this.retryRegistration();
             return this.snapshot();
         });
+    }
+    async authorization(id) {
+        if (!id.startsWith("localllm-"))
+            return undefined;
+        const saved = await this.storage.get(REGISTRY_KEY);
+        if (saved !== undefined) {
+            const latest = Registry.parse(saved);
+            if (latest.revision !== this.registry.revision) {
+                this.registry = latest;
+                this.needsReload = true;
+            }
+        }
+        const server = this.registry.servers.find((s) => `localllm-${s.id}` === id);
+        if (!server)
+            return undefined;
+        const key = this.key(server);
+        return key ? `Bearer ${key}` : undefined;
     }
     async commit(next, signal) {
         signal?.throwIfAborted();
@@ -85,16 +102,20 @@ export class LocalLLMService {
         });
     }
     async add(input, enabled, signal) {
-        return this.serial(async () => {
-            const checked = ServerInput.parse(input);
-            const baseURL = normalizeBaseURL(checked.address);
+        const checked = ServerInput.parse(input);
+        const baseURL = normalizeBaseURL(checked.address);
+        await this.serial(async () => {
             if (this.registry.servers.some((s) => s.baseURL === baseURL))
                 throw new Error("This URL is already saved. Edit or refresh the existing server.");
-            // Revalidate live inventory at Save, rather than trusting client-supplied metadata.
-            const found = await this.probe(checked, signal);
-            const known = new Set(found.models.map((m) => m.id));
-            if (enabled.some((id) => !known.has(id)))
-                throw new Error("The model list changed during setup. Refresh and select models again.");
+        });
+        // Revalidate live inventory outside the write lock rather than trusting client metadata.
+        const found = await this.probe(checked, signal);
+        const known = new Set(found.models.map((m) => m.id));
+        if (enabled.some((id) => !known.has(id)))
+            throw new Error("The model list changed during setup. Refresh and select models again.");
+        return this.serial(async () => {
+            if (this.registry.servers.some((s) => s.baseURL === baseURL))
+                throw new Error("This URL is already saved. Edit or refresh the existing server.");
             const now = new Date().toISOString();
             const server = {
                 id: randomUUID(),
@@ -120,40 +141,67 @@ export class LocalLLMService {
         });
     }
     async refresh(serverID, signal) {
+        const targets = await this.serial(async () => {
+            if (serverID && !this.registry.servers.some((s) => s.id === serverID))
+                throw new Error("Server no longer exists.");
+            return this.registry.servers
+                .filter((s) => !serverID || s.id === serverID)
+                .map((s) => ({
+                id: s.id,
+                baseURL: s.baseURL,
+                apiKeyEnv: s.apiKeyEnv,
+                backendHint: s.backendHint,
+            }));
+        });
+        // Probe endpoints outside the write lock so slow/offline servers never stall other RPCs.
+        const results = await Promise.all(targets.map(async (target) => {
+            const now = new Date().toISOString();
+            try {
+                const found = await discover(target.baseURL, this.key(target), {
+                    ...this.options,
+                    backendHint: target.backendHint,
+                    signal,
+                });
+                return { target, now, ok: true, found };
+            }
+            catch (error) {
+                if (signal?.aborted)
+                    throw error;
+                return {
+                    target,
+                    now,
+                    ok: false,
+                    error: error instanceof Error ? error.message : "Discovery failed.",
+                };
+            }
+        }));
         return this.serial(async () => {
             const next = this.snapshot();
-            if (serverID && !next.servers.some((s) => s.id === serverID))
-                throw new Error("Server no longer exists.");
-            await Promise.all(next.servers
-                .filter((s) => !serverID || s.id === serverID)
-                .map(async (server) => {
-                const now = new Date().toISOString();
-                try {
-                    const found = await discover(server.baseURL, this.key(server), {
-                        ...this.options,
-                        backendHint: server.backendHint,
-                        signal,
-                    });
-                    server.backend = found.backend;
-                    server.models = found.models;
+            for (const result of results) {
+                const server = next.servers.find((s) => s.id === result.target.id);
+                if (!server ||
+                    server.baseURL !== result.target.baseURL ||
+                    server.apiKeyEnv !== result.target.apiKeyEnv)
+                    continue;
+                if (result.ok) {
+                    server.backend = server.backendHint ?? result.found.backend;
+                    server.models = result.found.models;
                     server.runtime = {
                         state: "online",
-                        checkedAt: now,
-                        lastSuccess: now,
+                        checkedAt: result.now,
+                        lastSuccess: result.now,
                         error: null,
                     };
                 }
-                catch (error) {
-                    if (signal?.aborted)
-                        throw error;
+                else {
                     server.runtime = {
                         ...server.runtime,
                         state: "offline",
-                        checkedAt: now,
-                        error: error instanceof Error ? error.message : "Discovery failed.",
+                        checkedAt: result.now,
+                        error: result.error,
                     };
                 }
-            }));
+            }
             return this.commit(next, signal);
         });
     }
@@ -164,15 +212,36 @@ export class LocalLLMService {
         return server;
     }
     async edit(id, input, signal) {
+        const checked = ServerInput.parse(input);
+        const baseURL = normalizeBaseURL(checked.address);
+        const plan = await this.serial(async () => {
+            const server = this.server(this.registry, id);
+            if (this.registry.servers.some((s) => s.id !== id && s.baseURL === baseURL))
+                throw new Error("Another saved server already uses this URL.");
+            return {
+                connectionChanged: server.baseURL !== baseURL || server.apiKeyEnv !== checked.apiKeyEnv,
+                hintCleared: Boolean(server.backendHint) && !checked.backendHint,
+            };
+        });
+        // Names and metadata hints can be edited while offline. Connection edits must be verified.
+        let found;
+        if (plan.connectionChanged) {
+            found = await this.probe(checked, signal);
+        }
+        else if (plan.hintCleared) {
+            try {
+                found = await this.probe(checked, signal);
+            }
+            catch (error) {
+                if (signal?.aborted)
+                    throw error;
+            }
+        }
         return this.serial(async () => {
-            const checked = ServerInput.parse(input), next = this.snapshot(), server = this.server(next, id);
-            const baseURL = normalizeBaseURL(checked.address);
+            const next = this.snapshot(), server = this.server(next, id);
             if (next.servers.some((s) => s.id !== id && s.baseURL === baseURL))
                 throw new Error("Another saved server already uses this URL.");
-            // Names and metadata hints can be edited while offline. Connection edits must be verified.
-            const connectionChanged = server.baseURL !== baseURL || server.apiKeyEnv !== checked.apiKeyEnv;
-            if (connectionChanged) {
-                const found = await this.probe(checked, signal);
+            if (found) {
                 server.models = found.models;
                 server.backend = found.backend;
                 const now = new Date().toISOString();
@@ -198,6 +267,21 @@ export class LocalLLMService {
             this.server(next, id);
             next.servers = next.servers.filter((s) => s.id !== id);
             return this.commit(next);
+        });
+    }
+    async clear() {
+        return this.serial(async () => {
+            if (this.storage.remove) {
+                await this.storage.remove(REGISTRY_KEY);
+                this.registry = emptyRegistry();
+                this.needsReload = true;
+                await this.retryRegistration();
+                return this.snapshot();
+            }
+            return this.commit({
+                ...emptyRegistry(),
+                revision: this.registry.revision,
+            });
         });
     }
     async enable(id, enabled) {
@@ -226,8 +310,12 @@ export class LocalLLMService {
                         ...(input.favorite ? [ref.modelID] : []),
                     ]),
                 ];
-            if (input.override !== undefined)
-                server.overrides[ref.modelID] = input.override;
+            if (input.override !== undefined) {
+                if (Object.keys(input.override).length === 0)
+                    delete server.overrides[ref.modelID];
+                else
+                    server.overrides[ref.modelID] = input.override;
+            }
             return this.commit(next);
         });
     }

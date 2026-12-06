@@ -24,6 +24,7 @@ export const LocalLLM = Rpc.define({
             errors,
         },
         remove: { input: serverID, output: Registry, errors },
+        clear: { input: z.object({}), output: Registry, errors },
         enable: {
             input: serverID.extend({ enabled: z.array(z.string()) }),
             output: Registry,

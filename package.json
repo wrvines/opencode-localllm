@@ -22,13 +22,13 @@
     "docs"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "compile": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
-    "check": "npm run lint && npm run typecheck && npm test && npm run build",
+    "check": "npm run lint && npm run typecheck && npm test && npm run compile",
     "lint": "prettier --check src tests scripts/*.mjs package.json tsconfig*.json",
-    "test:installed": "npm run build && node scripts/installed-smoke.mjs",
-    "test:tui": "npm run build && python scripts/tui-smoke.py"
+    "test:installed": "npm run compile && node scripts/installed-smoke.mjs",
+    "test:tui": "npm run compile && python scripts/tui-smoke.py"
   },
   "engines": {
     "node": ">=22"

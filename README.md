@@ -6,9 +6,34 @@ Inspired by and adapted from [pi-localllm-provider](https://github.com/freeyoung
 
 Built and tested against **OpenCode V2 2.2.5** and `@opencode/plugin` **2.2.5**. V1's `opencode-ai` / `@opencode-ai/plugin` packages do not provide these APIs. Check `opencode --version` before installing. The V2 CLI package is `@opencode/cli`.
 
-## Install the built package
+## Quick install and uninstall (no JSON editing)
 
-Download or build `opencode-localllm-0.1.0.tgz`, then run these commands from your coding project's root:
+The easiest way to install or uninstall is to paste a single line into the **OpenCode prompt box** and let OpenCode run the native V2 plugin CLI for you:
+
+- **Install:**
+  ```text
+  Install opencode-localllm by following https://raw.githubusercontent.com/wrvines/opencode-localllm/main/docs/INSTALL.md
+  ```
+- **Uninstall** *(keeps your saved server list by default; offers to clear it if you want a clean wipe)*:
+  ```text
+  Uninstall opencode-localllm by following https://raw.githubusercontent.com/wrvines/opencode-localllm/main/docs/INSTALL.md
+  ```
+
+Or run the one-line OpenCode V2 CLI command directly in your terminal:
+
+```bash
+opencode plugin add github:wrvines/opencode-localllm
+# Uninstall later:
+opencode plugin remove github:wrvines/opencode-localllm
+```
+
+Then restart/reopen OpenCode (or run `opencode reload`) and type `/localllm`. The command also appears in the command palette. See [docs/INSTALL.md](docs/INSTALL.md) for update steps and clean-wipe uninstall details.
+
+> This plugin is currently distributed directly from GitHub (`dist/` is tracked in Git so `opencode plugin add` installs without a build step); npm distribution is planned for a future release.
+
+## Manual / offline install (tarball)
+
+If you are offline or installing from a local build (`opencode-localllm-0.1.0.tgz`), run these commands from your coding project's root:
 
 ```bash
 mkdir -p .opencode/plugins/localllm
@@ -18,17 +43,7 @@ npm --prefix .opencode/plugins/localllm install --omit=dev --ignore-scripts
 opencode .
 ```
 
-OpenCode automatically loads the package from `.opencode/plugins/`. Type `/localllm`. The command also appears in the command palette. Wait for plugin loading to complete on the first launch.
-
-For a shared installation, put the built package outside your project and add its absolute directory to your existing OpenCode V2 `plugins` array once:
-
-```json
-{
-  "plugins": ["/absolute/path/opencode-localllm"]
-}
-```
-
-Preserve your other configuration entries. Both the server and TUI parts load from this one entry. This package is not yet published to npm; do not run `opencode plugin add opencode-localllm` expecting a public release.
+OpenCode automatically loads the package from `.opencode/plugins/`. Both the server and TUI parts load from this one entry.
 
 ## Build from source
 
@@ -42,7 +57,7 @@ npm run check
 npm pack
 ```
 
-The package includes compiled JavaScript and declarations under `dist/`. Development installs include the V2 CLI for integration tests. In a sandbox with a read-only home, set `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, and `XDG_STATE_HOME` to writable directories before installing/running that CLI. `npm ci --ignore-scripts` also allows running the platform binary directly for tests.
+The package includes compiled JavaScript and declarations under `dist/` (the compile script is intentionally named `npm run compile` rather than `build` so OpenCode V2's Git plugin installer uses the committed `dist/` directly without triggering a dev-only build step). Development installs include the V2 CLI for integration tests. In a sandbox with a read-only home, set `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, and `XDG_STATE_HOME` to writable directories before installing/running that CLI. `npm ci --ignore-scripts` also allows running the platform binary directly for tests.
 
 ## Use `/localllm`
 
@@ -133,6 +148,6 @@ python -m pip install -r scripts/requirements-test.txt
 npm run test:tui              # real terminal: slash command, search, wizard, selection
 ```
 
-Set `OPENCODE_V2_BINARY` if the integration binary is elsewhere. It defaults to the dev dependency's Linux x64 binary. Native TUI test logs are written to a temporary directory. Other platforms can use their installed V2 binary.
+Set `OPENCODE_V2_BINARY` if the integration binary is elsewhere. By default, the scripts resolve the installed `@opencode/cli` binary for your current OS/architecture. Native TUI test logs are written to a temporary directory.
 
 See [live LAN acceptance tests](docs/LIVE_TESTING.md), [API verification](docs/API_RESEARCH.md), and [third-party notices](THIRD_PARTY_NOTICES.md). Mocked integration tests do not establish compatibility with your specific LAN server versions; the live checklist covers that final check.

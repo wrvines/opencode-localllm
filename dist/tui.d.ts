@@ -427,6 +427,81 @@ declare function createAPI(ctx: Plugin.Context): {
             backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
         }[];
     }>;
+    clear: (input: Parameters<(input: Record<string, never>, options?: import("@opencode/client").RpcCallOptions | undefined) => Promise<{
+        version: 1;
+        revision: number;
+        servers: {
+            id: string;
+            name: string;
+            baseURL: string;
+            backend: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai";
+            models: {
+                name: string;
+                contextWindow: number | null;
+                maxOutputTokens: number | null;
+                tools: boolean | null;
+                reasoning: boolean | null;
+                vision: boolean | null;
+                loaded: boolean | null;
+                id: string;
+            }[];
+            enabledModelIDs: string[];
+            favorites: string[];
+            overrides: Record<string, {
+                name?: string | undefined;
+                contextWindow?: number | null | undefined;
+                maxOutputTokens?: number | null | undefined;
+                tools?: boolean | null | undefined;
+                reasoning?: boolean | null | undefined;
+                vision?: boolean | null | undefined;
+            }>;
+            runtime: {
+                state: "unknown" | "online" | "offline";
+                checkedAt: string | null;
+                lastSuccess: string | null;
+                error: string | null;
+            };
+            apiKeyEnv?: string | undefined;
+            backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
+        }[];
+    }>>[0]) => Promise<{
+        version: 1;
+        revision: number;
+        servers: {
+            id: string;
+            name: string;
+            baseURL: string;
+            backend: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai";
+            models: {
+                name: string;
+                contextWindow: number | null;
+                maxOutputTokens: number | null;
+                tools: boolean | null;
+                reasoning: boolean | null;
+                vision: boolean | null;
+                loaded: boolean | null;
+                id: string;
+            }[];
+            enabledModelIDs: string[];
+            favorites: string[];
+            overrides: Record<string, {
+                name?: string | undefined;
+                contextWindow?: number | null | undefined;
+                maxOutputTokens?: number | null | undefined;
+                tools?: boolean | null | undefined;
+                reasoning?: boolean | null | undefined;
+                vision?: boolean | null | undefined;
+            }>;
+            runtime: {
+                state: "unknown" | "online" | "offline";
+                checkedAt: string | null;
+                lastSuccess: string | null;
+                error: string | null;
+            };
+            apiKeyEnv?: string | undefined;
+            backendHint?: "llamacpp" | "unsloth" | "ollama" | "lmstudio" | "vllm" | "sglang" | "openai" | undefined;
+        }[];
+    }>;
     enable: (input: Parameters<(input: {
         serverID: string;
         enabled: string[];

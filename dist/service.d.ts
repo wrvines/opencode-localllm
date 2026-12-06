@@ -3,6 +3,7 @@ import { Registry, ServerInput, type Discovery, type ModelRef, type Override, ty
 export interface Storage {
     get(key: string): Promise<unknown>;
     set(key: string, value: Registry): Promise<void>;
+    remove?(key: string): Promise<void>;
 }
 export declare const REGISTRY_KEY = "registry";
 export declare class LocalLLMService {
@@ -17,6 +18,7 @@ export declare class LocalLLMService {
     snapshot(): Registry;
     private serial;
     read(): Promise<Registry>;
+    authorization(id: string): Promise<string | undefined>;
     private commit;
     retryRegistration(): Promise<void>;
     key(server: Pick<Server, "apiKeyEnv">): string | undefined;
@@ -26,6 +28,7 @@ export declare class LocalLLMService {
     private server;
     edit(id: string, input: ServerInput, signal?: AbortSignal): Promise<Registry>;
     remove(id: string): Promise<Registry>;
+    clear(): Promise<Registry>;
     enable(id: string, enabled: string[]): Promise<Registry>;
     preference(ref: ModelRef, input: {
         favorite?: boolean;

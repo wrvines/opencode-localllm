@@ -26,4 +26,4 @@ export function normalizeBaseURL(raw: string): string {
   return url.toString().replace(/\/$/, "");
 }
 export const apiRoot = (baseURL: string): string =>
-  baseURL.replace(/\/v1$/, "");
+  baseURL.replace(/\/(?:api\/)?v1$/, "");

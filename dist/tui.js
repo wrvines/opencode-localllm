@@ -182,18 +182,21 @@ export class LocalLLMMenu {
         });
         if (address === undefined)
             return;
-        const apiKeyEnv = await dialog.prompt({
+        const rawKeyEnv = await dialog.prompt({
             title: "API key environment variable (optional)",
-            description: "Leave blank for unauthenticated endpoints. Enter a variable NAME, never a secret. It must be set in the OpenCode server's environment.",
+            description: "Leave blank for unauthenticated endpoints. Enter a variable NAME (e.g. LOCAL_LLM_API_KEY), never a secret. It must be set in the OpenCode server's environment.",
             value: existing?.apiKeyEnv ?? "",
             placeholder: "LOCAL_LLM_API_KEY",
         });
-        if (apiKeyEnv === undefined)
+        if (rawKeyEnv === undefined)
             return;
+        const apiKeyEnv = rawKeyEnv
+            .trim()
+            .replace(/^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/, "$1");
         return {
             name: name.trim(),
             address: address.trim(),
-            ...(apiKeyEnv.trim() ? { apiKeyEnv: apiKeyEnv.trim() } : {}),
+            ...(apiKeyEnv ? { apiKeyEnv } : {}),
             ...(existing?.backendHint ? { backendHint: existing.backendHint } : {}),
         };
     }

@@ -22,11 +22,15 @@ export const Model = Metadata.extend({ id: z.string().min(1) });
 export const Override = Metadata.omit({ loaded: true }).partial();
 export const Server = z.object({
     id: z.string().uuid(),
-    name: z.string().trim().min(1).max(120),
+    name: z
+        .string()
+        .trim()
+        .min(1, "Friendly server name cannot be blank.")
+        .max(120, "Friendly server name must be 120 characters or fewer."),
     baseURL: z.string().url(),
     apiKeyEnv: z
         .string()
-        .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+        .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "API key environment variable must be a shell variable name (letters, digits, and underscores, e.g. LOCAL_LLM_API_KEY), or leave blank for no auth. Do not paste a raw API key.")
         .optional(),
     backend: Backend,
     backendHint: Backend.optional(),

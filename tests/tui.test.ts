@@ -216,6 +216,11 @@ test("cancelled wizard never persists and failed operations return to the menu",
   await h.menu.open();
   assert.equal(h.alerts.length, 1);
   assert.equal(h.service.snapshot().servers.length, 0);
+  h.choices.push("Add server", undefined);
+  h.prompts.push("bad-key", "lan:8890", "sk-not-an-env-var");
+  await h.menu.open();
+  assert.match(h.alerts.at(-1) ?? "", /shell variable name/);
+  assert.equal(h.service.snapshot().servers.length, 0);
 });
 test("browser shows unknown metadata and warns only for an affected current model", async () => {
   const h = harness();

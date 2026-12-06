@@ -45,17 +45,18 @@ Before installing a fresh copy or when uninstalling, check all places an older o
    ```
    *(When a future npm release is published, `opencode plugin add opencode-localllm` can be used in the same way.)*
 
-4. **Reload and verify:**
-   - Reload configuration on the running server (ignore if running standalone without a background server):
+4. **Reload or restart the OpenCode server and verify:**
+   - Reload configuration on the running server:
      ```bash
      opencode reload
      ```
-   - Verify the plugin loads and responds via RPC:
+   - Wait ~1–2 seconds for OpenCode V2's async server plugin activation, then verify RPC responds on the running server:
      ```bash
      opencode api POST /api/rpc/localllm/list -d '{"input":{}}'
      ```
-     *(If no background server is running, add `--standalone`.)*
      Expect a JSON response containing `"servers":` (for example `{"output":{"version":1,"revision":0,"servers":[]}}`).
+   - If that returns `RPC is unavailable: localllm` and a background service is running (`opencode service status`), restart the background server (`opencode service restart`), wait 2 seconds, and re-run the check.
+   - *(Note: On OpenCode V2 2.4+, a one-shot `--standalone` call to `opencode api` can exit before async plugin boot finishes; if no background server is running, confirming `opencode plugin add` succeeded and restarting the OpenCode TUI is sufficient.)*
 
 5. **Tell the user:**
    Confirm `opencode-localllm` is installed (and mention any older copy that was cleaned up). Note that if their current TUI session was already open, they should restart/reopen OpenCode if `/localllm` does not appear immediately, then type `/localllm` to add inference servers.

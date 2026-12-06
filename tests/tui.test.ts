@@ -4,6 +4,7 @@ import {
   LocalLLMMenu,
   missingActive,
   modelDescription,
+  withRpcRetry,
   type API,
   type MenuContext,
 } from "../src/tui.js";
@@ -344,4 +345,69 @@ test("single-server refresh toast ignores unrelated offline servers", async () =
   await h.menu.open();
   const completionToast = h.toasts.find((t) => t.title === "Refresh complete");
   assert.equal(completionToast?.variant, "success");
+});
+test("withRpcRetry recovers from cold-start rpc.unavailable and diagnoses persistent failures", async () => {
+  let attempts = 0;
+  const ok = await withRpcRetry(
+    async () => {
+      if (++attempts < 3)
+        throw {
+          type: "rpc.unavailable",
+          message: "RPC is unavailable: localllm",
+        };
+      return "ready";
+    },
+    async () => [],
+    [1, 1, 1],
+  );
+  assert.equal(ok, "ready");
+  assert.equal(attempts, 3);
+  await assert.rejects(
+    withRpcRetry(
+      async () => {
+        throw {
+          type: "rpc.unavailable",
+          message: "RPC is unavailable: localllm",
+        };
+      },
+      async () => [
+        {
+          id: "localllm",
+          state: { status: "failed", error: "corrupt registry" },
+        },
+      ],
+      [1, 1],
+    ),
+    /failed to start: corrupt registry/,
+  );
+  await assert.rejects(
+    withRpcRetry(
+      async () => {
+        throw {
+          type: "rpc.unavailable",
+          message: "RPC is unavailable: localllm",
+        };
+      },
+      async () => [],
+      [1],
+    ),
+    /opencode reload/,
+  );
+  let nonRetryAttempts = 0;
+  await assert.rejects(
+    withRpcRetry(
+      async () => {
+        nonRetryAttempts++;
+        throw { type: "operation", message: "bad URL" };
+      },
+      async () => [],
+      [1, 1],
+    ),
+    (err: unknown) =>
+      typeof err === "object" &&
+      err !== null &&
+      "message" in err &&
+      err.message === "bad URL",
+  );
+  assert.equal(nonRetryAttempts, 1);
 });

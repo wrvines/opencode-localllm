@@ -2,22 +2,51 @@ import { Plugin } from "@opencode/plugin/tui";
 import { LocalLLM } from "./rpc.js";
 import { errorMessage } from "./errors.js";
 import { Backend, backendLabel, effectiveModel, providerID, } from "./types.js";
+const isRpcUnavailable = (error) => typeof error === "object" &&
+    error !== null &&
+    "type" in error &&
+    error.type === "rpc.unavailable";
+export async function withRpcRetry(call, inspect, delays = [200, 400, 800, 1200, 1500]) {
+    for (let attempt = 0;; attempt++) {
+        try {
+            return await call();
+        }
+        catch (error) {
+            if (!isRpcUnavailable(error))
+                throw error;
+            const plugins = await inspect?.().catch(() => undefined);
+            const entry = plugins?.find((p) => p.id === "localllm");
+            if (entry?.state?.status === "failed") {
+                throw new Error(`Local LLM server plugin failed to start: ${entry.state.error ?? "check OpenCode server logs."}`);
+            }
+            const delay = delays[attempt];
+            if (delay === undefined) {
+                throw new Error("Local LLM server plugin is not active on this OpenCode server yet. Wait a moment and retry, or run 'opencode reload' / 'opencode service restart' (or restart OpenCode).");
+            }
+            await new Promise((resolve) => setTimeout(resolve, delay));
+        }
+    }
+}
 function createAPI(ctx) {
     const rpc = ctx.client.rpc(LocalLLM);
-    const options = () => ({
-        location: ctx.location ?? ctx.data.location.default(),
-    });
+    const location = () => ctx.location ?? ctx.data.location.default();
+    const options = () => ({ location: location() });
+    const inspect = async () => {
+        const result = await ctx.client.plugin.list({ location: location() });
+        return result.data;
+    };
+    const call = (fn) => withRpcRetry(fn, inspect);
     return {
-        list: (input) => rpc.list(input, options()),
-        probe: (input) => rpc.probe(input, options()),
-        add: (input) => rpc.add(input, options()),
-        refresh: (input) => rpc.refresh(input, options()),
-        edit: (input) => rpc.edit(input, options()),
-        remove: (input) => rpc.remove(input, options()),
-        clear: (input) => rpc.clear(input, options()),
-        enable: (input) => rpc.enable(input, options()),
-        preference: (input) => rpc.preference(input, options()),
-        resolve: (input) => rpc.resolve(input, options()),
+        list: (input) => call(() => rpc.list(input, options())),
+        probe: (input) => call(() => rpc.probe(input, options())),
+        add: (input) => call(() => rpc.add(input, options())),
+        refresh: (input) => call(() => rpc.refresh(input, options())),
+        edit: (input) => call(() => rpc.edit(input, options())),
+        remove: (input) => call(() => rpc.remove(input, options())),
+        clear: (input) => call(() => rpc.clear(input, options())),
+        enable: (input) => call(() => rpc.enable(input, options())),
+        preference: (input) => call(() => rpc.preference(input, options())),
+        resolve: (input) => call(() => rpc.resolve(input, options())),
     };
 }
 const yn = (value) => value === null ? "unknown" : value ? "yes" : "no";

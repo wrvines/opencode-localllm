@@ -1,6 +1,14 @@
 import { Plugin } from "@opencode/plugin/tui";
 import { LocalLLM } from "./rpc.js";
 import { type Model, type ModelRef, type Registry, type Server } from "./types.js";
+export interface PluginStatusEntry {
+    id: string;
+    state?: {
+        status?: string;
+        error?: string;
+    };
+}
+export declare function withRpcRetry<T>(call: () => Promise<T>, inspect?: () => Promise<readonly PluginStatusEntry[] | undefined>, delays?: readonly number[]): Promise<T>;
 declare function createAPI(ctx: Plugin.Context): {
     list: (input: Parameters<(input: Record<string, never>, options?: import("@opencode/client").RpcCallOptions | undefined) => Promise<{
         version: 1;

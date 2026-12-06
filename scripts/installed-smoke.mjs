@@ -175,15 +175,33 @@ await new Promise((done) => backend.listen(0, "127.0.0.1", done));
 await new Promise((done) => secondary.listen(0, "127.0.0.1", done));
 const port = backend.address().port;
 const secondaryPort = secondary.address().port;
+async function waitForPlugin(client, location) {
+  for (let i = 0; i < 30; i++) {
+    const loaded = await client.plugin.list({ location });
+    if (JSON.stringify(loaded).includes("localllm")) return loaded;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return client.plugin.list({ location });
+}
+async function waitForRPC(api, location) {
+  for (let i = 0; i < 30; i++) {
+    try {
+      return await api.list({}, { location });
+    } catch (error) {
+      if (error?.type !== "rpc.unavailable" || i === 29) throw error;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+}
 try {
   let client = await start();
   const api = client.rpc(LocalLLM);
-  const loaded = await client.plugin.list({ location: { directory: project } });
+  const loaded = await waitForPlugin(client, { directory: project });
   assert.ok(
     JSON.stringify(loaded).includes("localllm"),
     "installed package loads",
   );
-  const initial = await api.list({}, { location: { directory: project } });
+  const initial = await waitForRPC(api, { directory: project });
   assert.equal(initial.servers.length, 0);
   const added = await api.add(
     {
@@ -318,9 +336,9 @@ try {
   );
   await stop();
   client = await start();
-  const restored = await client
-    .rpc(LocalLLM)
-    .list({}, { location: { directory: project } });
+  const restored = await waitForRPC(client.rpc(LocalLLM), {
+    directory: project,
+  });
   assert.equal(restored.servers[0].id, server.id);
   assert.equal(restored.servers[0].models[0].id, "replacement");
   const otherProject = join(work, "other-project");
@@ -329,7 +347,10 @@ try {
   const optionsA = { location: { directory: project } };
   const optionsB = { location: { directory: otherProject } };
   const sharedAPI = client.rpc(LocalLLM);
-  assert.equal((await sharedAPI.list({}, optionsB)).servers.length, 2);
+  assert.equal(
+    (await waitForRPC(sharedAPI, optionsB.location)).servers.length,
+    2,
+  );
   await Promise.all([
     sharedAPI.preference(
       {
@@ -377,21 +398,57 @@ try {
     env: cliEnv,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  const rpcOut = JSON.parse(
-    execFileSync(
-      binary,
-      [
-        "api",
-        "POST",
-        "/api/rpc/localllm/list",
-        "--standalone",
-        "-d",
-        '{"input":{}}',
-      ],
-      { cwd: cliWork, env: cliEnv, encoding: "utf8" },
-    ),
+  // Verify the CLI-installed plugin activates and serves RPC on a real server.
+  const cliChild = spawn(
+    binary,
+    ["serve", "--hostname", "127.0.0.1", "--port", "0"],
+    { cwd: cliWork, env: cliEnv, stdio: ["ignore", "pipe", "pipe"] },
   );
-  assert.deepEqual(rpcOut.output.servers, []);
+  try {
+    let cliLogs = "";
+    const cliConn = await new Promise((done, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error("CLI smoke server timed out")),
+        20000,
+      );
+      const onData = (chunk) => {
+        cliLogs += chunk.toString();
+        const url = cliLogs.match(/server listening on (http:\/\/[^\s]+)/)?.[1];
+        const password = cliLogs.match(/server password ([^\s]+)/)?.[1];
+        if (url && password) {
+          clearTimeout(timer);
+          done({ url, password });
+        }
+      };
+      cliChild.stdout.on("data", onData);
+      cliChild.stderr.on("data", onData);
+      cliChild.on("exit", (code) => {
+        clearTimeout(timer);
+        reject(new Error(`CLI smoke server exited: ${code}`));
+      });
+    });
+    const cliClient = OpenCode.make({
+      baseUrl: cliConn.url,
+      headers: {
+        Authorization:
+          "Basic " +
+          Buffer.from(`opencode:${cliConn.password}`).toString("base64"),
+        "x-opencode-directory": cliWork,
+      },
+    });
+    await waitForPlugin(cliClient, { directory: cliWork });
+    const cliList = await waitForRPC(cliClient.rpc(LocalLLM), {
+      directory: cliWork,
+    });
+    assert.deepEqual(cliList.servers, []);
+  } finally {
+    if (cliChild.exitCode === null) {
+      await new Promise((done) => {
+        cliChild.once("exit", done);
+        cliChild.kill("SIGTERM");
+      });
+    }
+  }
   execFileSync(binary, ["plugin", "remove", spec], {
     env: cliEnv,
     stdio: ["ignore", "pipe", "pipe"],

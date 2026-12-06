@@ -15,29 +15,77 @@ import {
   type ServerInput,
 } from "./types.js";
 
+const isRpcUnavailable = (error: unknown): boolean =>
+  typeof error === "object" &&
+  error !== null &&
+  "type" in error &&
+  error.type === "rpc.unavailable";
+
+export interface PluginStatusEntry {
+  id: string;
+  state?: { status?: string; error?: string };
+}
+
+export async function withRpcRetry<T>(
+  call: () => Promise<T>,
+  inspect?: () => Promise<readonly PluginStatusEntry[] | undefined>,
+  delays: readonly number[] = [200, 400, 800, 1200, 1500],
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await call();
+    } catch (error) {
+      if (!isRpcUnavailable(error)) throw error;
+      const plugins = await inspect?.().catch(() => undefined);
+      const entry = plugins?.find((p) => p.id === "localllm");
+      if (entry?.state?.status === "failed") {
+        throw new Error(
+          `Local LLM server plugin failed to start: ${entry.state.error ?? "check OpenCode server logs."}`,
+        );
+      }
+      const delay = delays[attempt];
+      if (delay === undefined) {
+        throw new Error(
+          "Local LLM server plugin is not active on this OpenCode server yet. Wait a moment and retry, or run 'opencode reload' / 'opencode service restart' (or restart OpenCode).",
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
 function createAPI(ctx: Plugin.Context) {
   const rpc = ctx.client.rpc(LocalLLM);
-  const options = () => ({
-    location: ctx.location ?? ctx.data.location.default(),
-  });
+  const location = () => ctx.location ?? ctx.data.location.default();
+  const options = () => ({ location: location() });
+  const inspect = async (): Promise<
+    readonly PluginStatusEntry[] | undefined
+  > => {
+    const result = await ctx.client.plugin.list({ location: location() });
+    return result.data as readonly PluginStatusEntry[];
+  };
+  const call = <T>(fn: () => Promise<T>) => withRpcRetry(fn, inspect);
   return {
-    list: (input: Parameters<typeof rpc.list>[0]) => rpc.list(input, options()),
+    list: (input: Parameters<typeof rpc.list>[0]) =>
+      call(() => rpc.list(input, options())),
     probe: (input: Parameters<typeof rpc.probe>[0]) =>
-      rpc.probe(input, options()),
-    add: (input: Parameters<typeof rpc.add>[0]) => rpc.add(input, options()),
+      call(() => rpc.probe(input, options())),
+    add: (input: Parameters<typeof rpc.add>[0]) =>
+      call(() => rpc.add(input, options())),
     refresh: (input: Parameters<typeof rpc.refresh>[0]) =>
-      rpc.refresh(input, options()),
-    edit: (input: Parameters<typeof rpc.edit>[0]) => rpc.edit(input, options()),
+      call(() => rpc.refresh(input, options())),
+    edit: (input: Parameters<typeof rpc.edit>[0]) =>
+      call(() => rpc.edit(input, options())),
     remove: (input: Parameters<typeof rpc.remove>[0]) =>
-      rpc.remove(input, options()),
+      call(() => rpc.remove(input, options())),
     clear: (input: Parameters<typeof rpc.clear>[0]) =>
-      rpc.clear(input, options()),
+      call(() => rpc.clear(input, options())),
     enable: (input: Parameters<typeof rpc.enable>[0]) =>
-      rpc.enable(input, options()),
+      call(() => rpc.enable(input, options())),
     preference: (input: Parameters<typeof rpc.preference>[0]) =>
-      rpc.preference(input, options()),
+      call(() => rpc.preference(input, options())),
     resolve: (input: Parameters<typeof rpc.resolve>[0]) =>
-      rpc.resolve(input, options()),
+      call(() => rpc.resolve(input, options())),
   };
 }
 export type API = Pick<
